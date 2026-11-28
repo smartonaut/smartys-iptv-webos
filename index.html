@@ -226,6 +226,11 @@
                         <button id="btn-pv" class="btn-ghost">Umschalten</button>
                     </div>
                     <div class="settings-row">
+                        <span>Programmnummern in der Senderliste</span>
+                        <span id="num-status" class="settings-val"></span>
+                        <button id="btn-nums" class="btn-ghost">Umschalten</button>
+                    </div>
+                    <div class="settings-row">
                         <span>Sprache</span>
                         <span id="lang-status" class="settings-val"></span>
                         <button id="btn-lang" class="btn-ghost">Wechseln</button>
@@ -371,9 +376,10 @@
                     <button id="btn-grp-num" class="btn-ghost grp-nav">↕ Nummer</button>
                     <button id="btn-grp-name" class="btn-ghost grp-nav">A–Z</button>
                     <button id="btn-grp-man" class="btn-ghost grp-nav">☰ Manuell</button>
+                    <button id="btn-grp-listsort" class="btn-ghost grp-nav hidden">🎬 Liste: Nummer</button>
                 </div>
                 <div class="settings-body" id="grp-list"></div>
-                <div class="grp-legend" id="grp-legend">
+                <div class="grp-legend" id="grp-legend">Status: <span id="grp-status-text">bereit</span> ·
                     OK = Gruppe markieren/abwählen (speichert sofort) ·
                     <span style="color:#57D98A;">GRÜN/ROT</span> = hoch/runter ·
                     <span style="color:#FFC94D;">GELB</span> alles markieren ·

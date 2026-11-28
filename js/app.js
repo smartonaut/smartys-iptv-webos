@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.58";
+var APP_VERSION = "1.5.61";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -948,6 +948,49 @@ function makeChanPrefs() {
         lsDel(chK("sort"));
     };
     return cp;
+}
+
+/* =====================================================================
+ *  Filme/Serien: Sortierung der LISTE (nicht der Kategorien)
+ *
+ *  Live-TV sortiert seine Sender ueber makeChanPrefs().apply() nach
+ *  Nummer / A-Z / manueller Reihenfolge. Filme und Serien hatten bis
+ *  1.5.59 ueberhaupt keine Listen-Sortierung: der Katalog lief immer in
+ *  Anbieter-Reihenfolge, die Knoepfe der Gruppen-Verwaltung sortierten
+ *  nur die Kategorie-Leiste. Ergebnis: 36.000 Filme ohne A-Z.
+ *
+ *  Cache: 36.467 localeCompare-Aufrufe pro Render waeren auf dem TV
+ *  unbezahlbar (jeder Suchtastendruck rendert neu). Das sortierte Array
+ *  haengt deshalb am Quell-Array und wird nur bei Modus-/Laengenaenderung
+ *  neu gebaut.
+ * ===================================================================== */
+function vodSortMode(scope) { return lsGet(profileScope("vodsort_" + scope), "num"); }
+function vodSetSortMode(scope, m) {
+    lsSet(profileScope("vodsort_" + scope), m);
+    state.vodSorted = state.vodSorted || {};
+    state.vodSorted[scope] = null;
+}
+/* Ein Collator statt 36.000 localeCompare-Aufrufe: auf dem TV kostet das
+   gut den Faktor 3. numeric -> "Film 2" vor "Film 10", sensitivity:base ->
+   Gross/Klein egal, Umlaute deutsch. */
+var vodCmp = (function () {
+    try { if (typeof Intl !== "undefined" && Intl.Collator) {
+        var c = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+        return function (a, b) { return c.compare(String(a.name || "").trim(), String(b.name || "").trim()); };
+    } } catch (e) {}
+    return function (a, b) {
+        return String(a.name || "").trim().localeCompare(String(b.name || "").trim(), "de", { numeric: true, sensitivity: "base" });
+    };
+})();
+function vodSortApply(scope, list) {
+    var mode = vodSortMode(scope);
+    state.vodSorted = state.vodSorted || {};
+    var c = state.vodSorted[scope];
+    if (c && c.mode === mode && c.src === list && c.len === (list || []).length) return c.out;
+    var out = list || [];
+    if (mode === "name") out = out.slice().sort(vodCmp);
+    state.vodSorted[scope] = { mode: mode, src: list, len: out.length, out: out };
+    return out;
 }
 
 /* =====================================================================
@@ -3259,7 +3302,7 @@ function renderLiveChannels() {
             var nn = nowNext(c);
             var fav = state.favorites[c.stream_id] ? " ★" : "";
             var lock = prefs.isLocked(c.stream_id) ? " 🔒" : "";
-            var num = c.num ? c.num + "  " : "";
+            var num = (nummernEin() && c.num) ? c.num + "  " : "";
             stueck.push('<div class="ch" tabindex="0" data-ch-id="' + esc(c.stream_id) + '"' +
                 ' style="position:absolute;top:' + (z * CH_ZEILEN_H) + 'px;left:0;right:8px">' +
                 '<div class="ch-name">' + esc(num + c.name) + fav + lock + '</div>' +
@@ -3546,7 +3589,7 @@ function renderMovies() {
 
     var q = (document.getElementById("movies-search").value || "").toLowerCase();
     var visibleCatIds = mprefs.applyTo(state.vodCategories).map(function (c) { return c.category_id; });
-    var shown = state.vodMovies;
+    var shown = vodSortApply("movies", state.vodMovies);
     if (state.selectedMovieCat !== null) shown = shown.filter(function (m) { return m.category_id === state.selectedMovieCat; });
     else shown = shown.filter(function (m) { return visibleCatIds.indexOf(m.category_id) >= 0; });
     if (q) shown = shown.filter(function (m) { return (m.name || "").toLowerCase().indexOf(q) >= 0; });
@@ -3592,7 +3635,7 @@ function renderSeries() {
 
     var q = (document.getElementById("series-search").value || "").toLowerCase();
     var visibleCatIds = sprefs.applyTo(state.seriesCategories).map(function (c) { return c.category_id; });
-    var shown = state.seriesShows;
+    var shown = vodSortApply("series", state.seriesShows);
     if (state.selectedSeriesCat !== null) shown = shown.filter(function (s) { return s.category_id === state.selectedSeriesCat; });
     else shown = shown.filter(function (s) { return visibleCatIds.indexOf(s.category_id) >= 0; });
     if (q) shown = shown.filter(function (s) { return (s.name || "").toLowerCase().indexOf(q) >= 0; });
@@ -4660,6 +4703,11 @@ var PV_TIMEOUT_MS = 6000;
 
 function vorschauEin() { return lsGet("vorschau", "ein") === "ein"; }
 
+/* 1.5.61: Programmnummern in der Senderliste ein-/ausschaltbar.
+   Der Schalter wirkt nur auf die Anzeige - c.num bleibt fuer Sortierung
+   und Ansagen unangetastet. */
+function nummernEin() { return lsGet(profileScope("zeige_nums"), "ein") === "ein"; }
+
 function pvPlan(sid) {
     if (!vorschauEin() || state.pv.fails >= 3) { pvStop(); return; }
     if (state.currentView !== "view-home" || state.tab !== "live") { pvStop(); return; }
@@ -4786,7 +4834,24 @@ function renderGroups() {
     });
     var cats = gSourceCats(scope);
     var list = document.getElementById("grp-list");
+    /* 1.5.60: Scrollposition und Fokuszeile ueber den Neuaufbau retten.
+       Vorher landete man nach jedem Sortier-/Verschiebe-Schritt wieder
+       ganz oben in einer 112-Zeilen-Liste. */
+    var vorherTop = list.scrollTop;
+    var vorherFocusId = null;
+    var af = document.activeElement;
+    if (af && af.getAttribute && list.contains(af)) vorherFocusId = af.getAttribute("data-gid");
     list.innerHTML = "";
+    /* 1.5.59: eigener Knopf fuer die LISTEN-Sortierung (Filme/Serien).
+       Bei Live-TV gibt es ihn nicht - dort sortiert der Sender-Apply. */
+    var lsBtn = document.getElementById("btn-grp-listsort");
+    if (lsBtn) {
+        if (scope === "live") lsBtn.classList.add("hidden");
+        else {
+            lsBtn.classList.remove("hidden");
+            lsBtn.textContent = vodSortMode(scope) === "name" ? "🎬 Liste: A–Z" : "🎬 Liste: Nummer";
+        }
+    }
 
     /* Filme/Serien werden nachgeladen, wenn die Verwaltung vorher noch nie
        geoeffnet war (dort ist der Ladevorgang tab-gekoppelt). */
@@ -4837,7 +4902,11 @@ function renderGroups() {
         });
     }
 
-    cats.forEach(function (c) {
+    /* 1.5.59: ZULETZT `zeilen` rendern, nicht `cats`. Vorher wurde die
+       sortierte Liste berechnet und dann weggeworfen - die Gruppenliste
+       stand IMMER in Anbieter-Reihenfolge, egal was Nummer/A-Z/Manuell
+       sagte. Genau das war der Eindruck "sortieren laeuft nicht richtig". */
+    zeilen.forEach(function (c) {
         var id = String(c.category_id);
         /* 1.5.5: OK/Klick auf der Zeile MARKIERT direkt (und speichert
            sofort) - das erwartete Verhalten. Verwalten (Umbenennen,
@@ -4861,6 +4930,27 @@ function renderGroups() {
         };
         list.appendChild(row);
     });
+
+    /* 1.5.60: Position und Fokus wiederherstellen (siehe oben).
+       Reihenfolge ist entscheidend: fokusSetzen() macht focus() +
+       scrollIntoView("nearest") - direkt nach dem Aufbau hat der Container
+       noch keine Hoehe, dann springt die Liste auf 0 (auf dem TV gemessen:
+       400 -> 0). Deshalb Fokus MIT preventScroll, scrollTop danach - und
+       nach dem Layout nochmal. */
+    var wiederherstellen = function () {
+        if (vorherFocusId) {
+            var wf = list.querySelector('.grp-row[data-gid="' + vorherFocusId + '"]');
+            if (wf) {
+                try { wf.focus({ preventScroll: true }); } catch (e1) {
+                    try { wf.focus(); } catch (e2) {}
+                }
+            }
+        }
+        if (vorherTop) list.scrollTop = vorherTop;
+    };
+    wiederherstellen();
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(wiederherstellen);
+    setTimeout(wiederherstellen, 0);
 }
 
 function grpAllesAusblenden() {
@@ -4879,12 +4969,16 @@ function grpAllesAusblenden() {
     fokusSetzen(document.querySelector("#grp-list .grp-row"));
 }
 function grpStatusZeile(text) {
+    /* 1.5.60: NICHT mehr in #grp-list haengen. Das war die Ursache fuer
+       "springt bei jedem Klick nach oben": prepend() in den Scroll-
+       Container schiebt den gesamten Inhalt nach unten, die Position
+       unter dem Finger wandert weg. Beim Abwaehlen von 50 Gruppen war
+       das unbenutzbar. Jetzt steht der Status in der Legende UNTER der
+       Liste - ausserhalb des Scrollbereichs. */
+    var t = document.getElementById("grp-status-text");
+    if (t) { t.textContent = text; return; }
     var alt = document.querySelector("#grp-list .grp-hint.grp-status");
-    if (alt) alt.remove();
-    var h = document.createElement("div");
-    h.className = "grp-hint grp-status";
-    h.textContent = text;
-    document.getElementById("grp-list").prepend(h);
+    if (alt) alt.textContent = text;
 }
 function grpAnwenden() {
     var scope = state.gScope;
@@ -4899,12 +4993,10 @@ function grpAnwenden() {
     if (scope === "live") { renderLiveCategories(); renderLiveChannels(); }
     else if (scope === "movies") renderMovies();
     else renderSeries();
-    var hinweis = document.createElement("div");
-    hinweis.className = "grp-hint";
-    hinweis.textContent = behalten + " Gruppen sichtbar, " + (cats.length - behalten) + " ausgeblendet.";
-    document.getElementById("grp-list").prepend(hinweis);
-    var erste = document.querySelector("#grp-list .grp-row");
-    if (erste) fokusSetzen(erste);
+    /* 1.5.60: Hinweis in die Legende statt per prepend in die Liste -
+       sonst springt die Liste nach dem Anwenden wieder nach oben, und der
+       Fokus landete zusaetzlich auf der ersten Zeile. */
+    grpStatusZeile(behalten + " Gruppen sichtbar, " + (cats.length - behalten) + " ausgeblendet.");
 }
 
 function grpAllesMarkieren() {
@@ -5238,6 +5330,11 @@ function renderSettings() {
     if (pvEl) {
         pvEl.textContent = vorschauEin() ? "Ein" : "Aus";
         pvEl.style.color = vorschauEin() ? "#6FCF9F" : "#8FA3C8";
+    }
+    var nuEl = document.getElementById("num-status");
+    if (nuEl) {
+        nuEl.textContent = nummernEin() ? "Ein" : "Aus";
+        nuEl.style.color = nummernEin() ? "#6FCF9F" : "#8FA3C8";
     }
     setTimeout(function () { if (typeof i18nApply === "function") i18nApply(); }, 40);
     var jfEl = document.getElementById("jf-status");
@@ -5741,6 +5838,11 @@ function init() {
         if (!vorschauEin()) pvStop();
         renderSettings();
     };
+    document.getElementById("btn-nums").onclick = function () {
+        lsSet(profileScope("zeige_nums"), nummernEin() ? "aus" : "ein");
+        renderSettings();
+        if (typeof renderLiveChannels === "function") renderLiveChannels();
+    };
     document.getElementById("btn-imdb").onclick = function () {
         lsSet("imdbinfo", lsGet("imdbinfo", "ein") === "ein" ? "aus" : "ein");
         renderSettings();
@@ -5767,6 +5869,13 @@ function init() {
     };   /* A–Z */
     document.getElementById("btn-grp-man").onclick = function () {
         makeCatPrefs(state.gScope).setSortMode("manual"); grpSortieren();
+    };
+    /* 1.5.59: Listen-Sortierung der Filme/Serien (nur dort sichtbar) */
+    document.getElementById("btn-grp-listsort").onclick = function () {
+        var s = state.gScope;
+        if (s === "live") return;
+        vodSetSortMode(s, vodSortMode(s) === "name" ? "num" : "name");
+        grpSortieren();
     };
     document.querySelectorAll("#grp-scopes .grp-nav").forEach(function (b) {
         b.onclick = function () { openGroups(b.getAttribute("data-scope")); };
