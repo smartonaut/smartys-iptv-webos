@@ -1,3 +1,25 @@
+## 1.5.61 — 28.11.2026
+
+Sortierung, Scrollposition und Programmnummern.
+
+- **Programmnummern in der Senderliste ein-/ausschaltbar** (1.5.61): neuer
+  Schalter in den Einstellungen („Programmnummern in der Senderliste“). Er
+  wirkt nur auf die Anzeige — die Nummer bleibt fuer die Sortierung erhalten,
+  in Filmen/Serien wird sie ebenfalls nur angezeigt.
+- **Gruppenliste haelt Scrollposition und Fokuszeile** (1.5.60): beim Markieren
+  und Verschieben springt die Liste nicht mehr nach oben; der Neuaufbau holt
+  Scrollstand und markierte Zeile zurueck.
+- **Filme und Serien nach Nummer oder A–Z sortierbar** (1.5.59): bis 1.5.58
+  lief der Katalog immer in Anbieter-Reihenfolge. Neu ist ein Listen-Schalter
+  („Liste: Nummer“ / A–Z) je Profil. Die Knoepfe der Gruppen-Verwaltung
+  sortieren weiterhin die Kategorien, nicht die Liste.
+- Zwischenversionen **1.5.59** und **1.5.60** waren Zwischenbauten derselben
+  Aenderungen (Sortierung, Scrollposition); 1.5.60 hat zusaetzlich das
+  Scroll-Rettungspaket bekommen.
+- Paketbau: das IPK wird jetzt ueber `build_ipk.sh` erzeugt (ohne
+  `node_modules`, ~0,87 MB statt 23,6 MB aus einem `ares-package`-Lauf ueber
+  den ganzen Arbeitsordner).
+
 ## 1.5.58 — 26.11.2026
 
 Kamera-Wand im Raster, Menue bleibt vollstaendig, Stillstands-Waechter.
