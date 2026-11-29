@@ -89,19 +89,19 @@ var Api = (function() {
         }
         agent: {
             checkStorage: function() {
-                return request("GET", "http://192.168.1.86:8099/storage/check");
+                return request("GET", "http://YOUR_AGENT_IP:8099/storage/check");
             },
             download: function(url, filename) {
-                return request("POST", "http://192.168.1.86:8099/storage/download", {
+                return request("POST", "http://YOUR_AGENT_IP:8099/storage/download", {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ url: url, filename: filename })
                 });
             },
             listDownloads: function() {
-                return request("GET", "http://192.168.1.86:8099/storage/list");
+                return request("GET", "http://YOUR_AGENT_IP:8099/storage/list");
             },
             deleteDownload: function(filename) {
-                return request("POST", "http://192.168.1.86:8099/storage/delete", {
+                return request("POST", "http://YOUR_AGENT_IP:8099/storage/delete", {
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ filename: filename })
                 });
