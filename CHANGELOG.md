@@ -1,3 +1,19 @@
+## 1.5.62 — 29.11.2026
+
+Paket-Hygiene: der öffentliche Download ist wieder die volle App.
+
+- **Inhalt unverändert gegenüber 1.5.61** (Sortierung, Scrollposition,
+  Programmnummern, Kamera-Wand, Merken). Neu gebaut ist nur das Paket.
+- **IPK wieder vollständig**: 108 Dateien, Icons (`icon.png`,
+  `icon-large.png`), Splash und die 38 Sprachprofile (`js/i18n/*`) sind
+  enthalten — die 1.5.61-Datei, die am 29.11. für einige Stunden im Download
+  lag, war ein reduzierter Demo-Bau des v2-Prototyps (34 KB `app.js`, keine
+  Übersetzungen, keine Icons) und ist damit ersetzt.
+- **Keine gerätespezifischen Daten im Paket**: die Übernahme-Tabelle in
+  `js/identity.js` ist leer; die Werte für ein einzelnes Gerät kommen
+  ausschließlich aus der lokalen, nicht versionierten `js/geraet.js`.
+- Bauweg: `build_ipk.sh` im Git-Baum (ohne `node_modules`, 0,79 MB).
+
 ## 1.5.61 — 28.11.2026
 
 Sortierung, Scrollposition und Programmnummern.
