@@ -102,7 +102,7 @@
                     </div>
                     <div style="display:flex;gap:10px;align-items:center">
                         <button id="btn-epg" class="btn-ghost">Programm</button>
-                        <input id="live-search" class="search" type="text" placeholder="Sender suchen…" data-i18n-placeholder="search.channels">
+                        <div class="search-row" tabindex="0"><input id="live-search" class="search" type="text" placeholder="Sender suchen…" data-i18n-placeholder="search.channels"></div>
                     </div>
                 </div>
                 <div class="columns">
@@ -124,7 +124,7 @@
                         <div class="pane-title">Filme</div>
                         <div id="movies-count" class="pane-sub"></div>
                     </div>
-                    <input id="movies-search" class="search" type="text" placeholder="Film suchen…" data-i18n-placeholder="search.movies">
+                    <div class="search-row" tabindex="0"><input id="movies-search" class="search" type="text" placeholder="Film suchen…" data-i18n-placeholder="search.movies"></div>
                 </div>
                 <div class="columns">
                     <div id="movies-categories" class="sidebar"></div>
@@ -139,7 +139,7 @@
                         <div class="pane-title">Serien</div>
                         <div id="series-count" class="pane-sub"></div>
                     </div>
-                    <input id="series-search" class="search" type="text" placeholder="Serie suchen…" data-i18n-placeholder="search.series">
+                    <div class="search-row" tabindex="0"><input id="series-search" class="search" type="text" placeholder="Serie suchen…" data-i18n-placeholder="search.series"></div>
                 </div>
                 <div class="columns">
                     <div id="series-categories" class="sidebar"></div>
@@ -333,13 +333,24 @@
 
         <!-- ===================== PLAYER ===================== -->
         <section id="view-player" class="view hidden">
-            <video id="video" class="video" controls autoplay playsinline></video>
+            <video id="video" class="video" autoplay playsinline></video>
             <div id="osd" class="osd hidden">
-                <div class="osd-head">
-                    <div id="osd-title" class="osd-title"></div>
+                <div class="osd-top">
+                    <div id="osd-logo-box" class="osd-logo-box hidden"><img id="osd-logo" class="osd-logo" alt=""></div>
+                    <div class="osd-id">
+                        <div id="osd-title" class="osd-title"></div>
+                        <div id="osd-sub" class="osd-sub"></div>
+                    </div>
                     <div id="osd-clock" class="osd-clock"></div>
                 </div>
-                <div id="osd-epg" class="osd-epg"></div>
+                <div id="osd-epg" class="osd-epg">
+                    <div class="osd-epg-row">
+                        <span id="osd-now-time" class="osd-epg-time"></span>
+                        <span id="osd-now-title" class="osd-epg-title"></span>
+                        <span id="osd-now-end" class="osd-epg-end"></span>
+                    </div>
+                    <div id="osd-next" class="osd-next"></div>
+                </div>
                 <div id="osd-bar" class="osd-bar"><div id="osd-progress" class="osd-progress"></div></div>
                 <div id="osd-skip" class="osd-skip hidden"></div>
                 <div class="osd-foot">

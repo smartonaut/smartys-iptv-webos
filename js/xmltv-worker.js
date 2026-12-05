@@ -45,7 +45,8 @@ function normName(n) {
         .replace(/uhd/g, "").replace(/fhd/g, "").replace(/hd/g, "").replace(/4k/g, "")
         .replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ß/g, "ss")
         .replace(/\./g, "").replace(/:/g, "").replace(/\+/g, "").replace(/&/g, "")
-        .replace(/\(/g, "").replace(/\)/g, "").replace(/!/g, "").replace(/ /g, "").trim();
+        .replace(/\(/g, "").replace(/\)/g, "").replace(/\[/g, "").replace(/\]/g, "")
+        .replace(/!/g, "").replace(/ /g, "").trim();
 }
 
 function parseXmltvTime(s) {

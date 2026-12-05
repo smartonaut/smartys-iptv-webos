@@ -22,10 +22,13 @@ PKG="$STAGE/usr/palm/packages/$ID"
 mkdir -p "$APP" "$PKG"
 
 # App-Dateien (ohne Entwicklungs-Kram)
-cp -r index.html css js img appinfo.json "$APP"/
+# Entwicklungs-Reste (*.bak*) bleiben draussen - frueher landeten neun
+# Editor-Sicherungen im ausgelieferten Paket
+tar cf - --exclude="*.bak*" index.html css js img appinfo.json | tar xf - -C "$APP"
 [ -f icon.png ] && cp icon.png "$APP"/
 [ -f icon-large.png ] && cp icon-large.png "$APP"/
 [ -f LICENSE ] && cp LICENSE "$APP"/
+[ -f CHANGELOG.md ] && cp CHANGELOG.md "$APP"/
 rm -rf "$APP/js/node_modules" 2>/dev/null || true
 
 cat > "$PKG/packageinfo.json" <<EOF

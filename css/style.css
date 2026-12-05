@@ -169,6 +169,25 @@ html, body {
 }
 .search:focus { outline: 2px solid #FFC94D; }
 
+/* --- Suche als Fernbedienungs-Ziel (v1.5.201) -----------------------
+   Das Suchfeld lag zwischen Tab-Zeile und Listen, war aber kein Ziel der
+   Pfeil-Navigation. Jetzt ist die Zeile drumherum das Ziel und zeigt den
+   Fokus sichtbar; OK oeffnet das Feld. */
+.search-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 6px;
+    border-radius: 14px;
+    border: 2px solid transparent;
+    outline: none;
+}
+.search-row:focus, .search-row:focus-within {
+    border-color: #FFC94D;
+    box-shadow: 0 0 0 3px rgba(255, 201, 77, 0.22);
+}
+
+
 .columns { display: flex; flex: 1; width: 100%; overflow: hidden; }
 
 .sidebar {
@@ -194,18 +213,46 @@ html, body {
 .channellist { flex: 1; overflow-y: auto; padding: 12px 24px; position: relative; }
 .chans-virt { position: relative; display: block; width: 100%; }
 .channellist .ch {
-    padding: 14px 18px;
+    padding: 10px 18px;
     cursor: pointer;
     border-radius: 8px;
     height: 74px;           /* fixe Zeilenhoehe, Voraussetzung der Virtualisierung */
     overflow: hidden;
+    display: flex;
+    align-items: center;
+    gap: 22px;
+}
+.ch-logo-box {
+    width: 48px;
+    height: 38px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(20, 34, 62, 0.4);
+    border-radius: 6px;
+    flex-shrink: 0;
+    padding: 2px;
+    box-sizing: border-box;
+    margin-right: 6px;
+}
+.ch-logo-img {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    display: block;
+}
+.ch-text {
+    flex: 1;
+    min-width: 0;
 }
 .channellist .ch:hover { background: #1A2238; }
 .channellist .ch:focus { outline: 2px solid #FFC94D; }
-.ch-name { color: #E8EEFC; font-size: 19px; }
-.ch-epg { color: #55648A; font-size: 14px; margin-top: 3px; }
-.epg-now { color: #FFC94D; }
-.epg-next { color: #55648A; }
+.ch-name { color: #E8EEFC; font-size: 19px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ch-epg { color: #8FA3C8; font-size: 15px; margin-top: 4px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.epg-now { color: #FFC94D; font-weight: 600; }
+.epg-next { color: #788BAE; margin-left: 8px; }
 
 /* ---------- Grid (VOD) ---------- */
 .grid {
@@ -352,30 +399,85 @@ html, body {
     top: 0; left: 0; right: 0;
     display: flex;
     align-items: center;
-    gap: 20px;
-    padding: 20px 28px;
+    gap: 1.05vw;
+    padding: 1.05vw 1.45vw;
     background: linear-gradient(to bottom, rgba(0,0,0,0.8), transparent);
 }
-.player-title { color: #fff; font-size: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-title { color: #fff; font-size: 1.05vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* 1.5.65/1.5.66: Filme/Serien und Live-TV gleich behandelt — keine dauerhafte
+   Kopfzeile. Titel + Zurueck-Knopf kommen nur bei OK bzw. Mausbewegung. */
+
+/* 1.5.66: Kopfzeile (Titel + Zurueck) ist im GANZEN Player nur noch auf
+   Anforderung sichtbar - bei OK und bei Mausbewegung. */
+#view-player .player-topbar {
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.18s ease;
+}
+#view-player.ui-visible .player-topbar { opacity: 1; pointer-events: auto; }
+.player-topbar #btn-back:focus {
+    outline: 2px solid #FFC94D;
+    background: rgba(26, 34, 56, 0.85);
+    color: #FFC94D;
+}
+
+/* 1.5.66: Senderlogo im OSD (Groesse kommt aus .osd-logo-box) */
+
+/* ---------------------------------------------------------------------
+ * 1.5.68: OSD-Leiste ueber die volle Breite, durchsichtig, komplett in vw.
+ * Keine festen Pixel: alles skaliert mit der Aufloesung (720p, 1080p, 4K).
+ * Oben laeuft die Leiste in einem weichen Verlauf aus, damit das Bild
+ * durchscheint — unten bleibt genug Abdunklung fuer die Schrift.
+ * Palette: #EDF2FC Text · #CBD6EA sekundaer · #FFC94D Gold
+ * ------------------------------------------------------------------- */
+/* 1.5.72: OSD fuer webOS Hardware-Compositor:
+   Farbe angepasst an das Menuedesign (#10141F / #141A2A / #1A2238 dunkles Marineblau),
+   solider abgedunkelt (0.78 unten bis 0.25 oben), damit Texte scharf lesbar sind,
+   aber das Videobild blaeulich durchschimmert. */
 .osd {
     position: absolute;
-    left: 40px; bottom: 40px;
-    width: 780px;
-    background: rgba(8, 12, 20, 0.42);
-    backdrop-filter: blur(2px);
-    border-radius: 14px;    padding: 16px 22px 12px;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    left: 0; right: 0; bottom: 0;
+    padding: 1.2vw 3.1vw 1.0vw;
+    color: #EFF5FF;
+    background: linear-gradient(to top,
+        rgba(16, 22, 36, 0.78) 0%,
+        rgba(20, 28, 46, 0.68) 45%,
+        rgba(24, 34, 56, 0.45) 75%,
+        rgba(24, 34, 56, 0.0) 100%);
+    text-shadow: 0 0.1vw 0.55vw rgba(0, 0, 0, 0.9);
 }
-.osd-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
-/* 1.5.17: Spul-Hinweis im OSD (LEFT/RIGHT = +/-10 s bei VOD) */
-.osd-skip { color: #FFC94D; font-size: 20px; font-weight: 700; margin-top: 6px; }
-.osd-title { color: #fff; font-size: 22px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.osd-clock { color: #8FA3C8; font-size: 18px; font-weight: bold; white-space: nowrap; }
-.osd-epg { color: #E8D48F; font-size: 15px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.osd-bar { height: 5px; background: rgba(35, 44, 66, 0.7); border-radius: 3px; margin-top: 10px; }
-.osd-progress { height: 100%; background: #E8D48F; border-radius: 3px; width: 0; }
-.osd-foot { display: flex; justify-content: space-between; margin-top: 6px; color: #8FA3C8; font-size: 14px; }
+.osd-top { display: flex; align-items: center; gap: 2.0vw; }
+/* Logo bekommt immer dieselbe Flaeche, das Bild wird darin eingepasst -
+   dadurch sieht jede Senderkachel gleich gross aus. */
+.osd-logo-box {
+    flex: 0 0 auto;
+    width: 5.2vw; height: 2.95vw;
+    background: rgba(20, 34, 62, 0.42);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 0.45vw;
+    display: flex; align-items: center; justify-content: center;
+    padding: 0.3vw;
+    box-sizing: border-box;
+    text-shadow: none;
+}
+.osd-logo { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block; }
+.osd-id { min-width: 0; flex: 1 1 auto; }
+.osd-title { color: #EDF2FC; font-size: 1.62vw; font-weight: 700; line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osd-sub { color: #CBD6EA; font-size: 0.95vw; margin-top: 0.2vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osd-clock { color: #DCE5F6; font-size: 1.1vw; font-weight: 700; flex: 0 0 auto; }
+
+/* EPG-Block: Abstand zur Kopfzeile */
+.osd-epg { margin-top: 0.85vw; }
+.osd-epg-row { display: flex; align-items: center; gap: 1.2vw; }
+.osd-epg-time { color: #FFC94D; font-size: 1vw; font-weight: 700; flex: 0 0 auto; text-shadow: none; }
+.osd-epg-title { color: #EDF2FC; font-size: 1vw; font-weight: 600; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osd-epg-end { color: #B7C4DC; font-size: 1vw; flex: 0 0 auto; }
+.osd-bar { height: 0.45vw; background: rgba(255, 255, 255, 0.22); border-radius: 0.23vw; margin-top: 0.62vw; overflow: hidden; box-shadow: inset 0 0 0.2vw rgba(0, 0, 0, 0.45); }
+.osd-progress { height: 100%; background: linear-gradient(90deg, #FFB627, #FFD873); border-radius: 0.23vw; width: 0; box-shadow: 0 0 0.7vw rgba(255, 201, 77, 0.75); }
+.osd-next { color: #C3CFE6; font-size: 0.95vw; margin-top: 0.55vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.osd-skip { color: #FFC94D; font-size: 1.05vw; font-weight: 700; margin-top: 0.5vw; }
+.osd-foot { display: flex; justify-content: space-between; margin-top: 0.3vw; color: #DCE5F6; font-size: 0.95vw; }
 
 /* ---------- v1.5.0: Vorschaufenster (Live-Liste rechts) ---------- */
 .preview-box {
@@ -766,3 +868,11 @@ html[dir="rtl"] .epg-time, html[dir="rtl"] .ch-epg b { direction: ltr; unicode-b
     border: 1px solid #3d5a80; border-radius: 3px; color: #8fb6e8; background: rgba(60,100,160,0.18);
     text-transform: uppercase;
 }
+
+/* v1.5.64: IMDb-Daten im Film-Detail (statt QR-Code) */
+.detail-imdb { margin-top: 14px; padding: 12px 16px; border-radius: 12px;
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); max-width: 760px; }
+.detail-imdb .imdb-row { display: flex; justify-content: space-between; gap: 20px;
+    padding: 6px 0; font-size: 15px; color: #B8C4DE; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.detail-imdb .imdb-row:last-child { border-bottom: none; }
+.detail-imdb .imdb-row b { color: #FFC94D; font-weight: 600; text-align: right; }

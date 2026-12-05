@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.61";
+var APP_VERSION = "1.5.78";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -550,6 +550,73 @@ function _doUnlock() {
         m2.className = "msg error";
     });
 }
+/* =====================================================================
+ *  Film-Detail: Beschreibung + IMDb-Daten (v1.5.64)
+ *  Vorher blieb "Beschreibung wird geladen..." stehen, weil die Handlung nur
+ *  aus get_vod_info kam und dort meist leer ist. Jetzt dreistufig:
+ *  Liste (m.plot) -> Provider-Detail (movie_plot) -> TMDb (deutsch).
+ * ===================================================================== */
+function imdbBoxZeichnen(m) {
+    var box = document.getElementById("md-imdb-box");
+    if (!box) return;
+    var meta = state.__mdMeta || {}, info = state.__mdInfo || {};
+    var zeilen = [];
+    function z(l, v) {
+        if (v === undefined || v === null || String(v).trim() === "") return;
+        zeilen.push('<div class="imdb-row"><span>' + l + '</span><b>' + esc(String(v)) + '</b></div>');
+    }
+    var imdbId = meta.imdb_id || info.imdb_id || (info.imdb && info.imdb !== "n/a" ? info.imdb : null);
+    z("IMDb-ID", imdbId);
+    var bew = (info.rating && +info.rating > 0) ? (+info.rating).toFixed(1)
+            : (meta.vote_average ? (+meta.vote_average).toFixed(1) : null);
+    z("Bewertung", bew ? "★ " + bew + " / 10" : null);
+    z("Stimmen", meta.vote_count ? meta.vote_count : null);
+    z("Laufzeit", meta.runtime ? (Math.floor(meta.runtime / 60) + " h " + (meta.runtime % 60) + " min")
+        : (info.duration ? (Math.floor(+info.duration / 60) + " h " + (+info.duration % 60) + " min") : null));
+    z("Genres", (meta.genres && meta.genres.length)
+        ? meta.genres.map(function (g) { return (g && g.name) ? g.name : g; }).join(", ")
+        : (info.genre || null));
+    z("Erschienen", meta.release_date || info.releasedate || null);
+    z("Originaltitel", meta.original_title || null);
+    box.innerHTML = zeilen.length ? zeilen.join("") : '<div class="imdb-row"><span>IMDb</span><b>keine Daten</b></div>';
+}
+
+function detailZusatzLaden(m) {
+    var desc = document.getElementById("md-desc");
+    state.__mdMeta = null; state.__mdInfo = null;
+    if (desc) {
+        desc.dataset.filled = "";
+        if (m.plot && String(m.plot).trim()) {
+            desc.innerHTML = "<p>" + esc(String(m.plot)) + "</p>"; desc.dataset.filled = "1";
+        } else { desc.innerHTML = "Beschreibung wird geladen…"; }
+    }
+    function tmdbIdAus(o) {
+        if (!o) return null;
+        var t = o.tmdb || o.tmdb_id || (o.movie_data && (o.movie_data.tmdb || o.movie_data.tmdb_id));
+        return (t && String(t).trim()) ? String(t).trim() : null;
+    }
+    xtream(primaryProvider(), "get_vod_info", { stream_id: m.stream_id }).then(function (antw) {
+        var info = antw && antw.info ? antw.info : (antw && antw.movie_data ? antw.movie_data : null);
+        state.__mdInfo = info;
+        if (desc && info && info.movie_plot && !desc.dataset.filled) {
+            desc.innerHTML = "<p>" + esc(String(info.movie_plot)) + "</p>"; desc.dataset.filled = "1";
+        }
+        var id = tmdbIdAus(m) || tmdbIdAus(info) || tmdbIdAus(antw);
+        if (!id) return null;
+        return fetchTmdbMovie(id);
+    }).then(function (meta) {
+        if (meta) state.__mdMeta = meta;
+        if (desc && meta && meta.overview && !desc.dataset.filled) {
+            desc.innerHTML = "<p>" + esc(String(meta.overview)) + "</p>"; desc.dataset.filled = "1";
+        }
+        if (desc && !desc.dataset.filled) desc.innerHTML = "Keine Beschreibung verfügbar.";
+        var box = document.getElementById("md-imdb-box");
+        if (box && !box.classList.contains("hidden")) imdbBoxZeichnen(m);
+    }).catch(function () {
+        if (desc && !desc.dataset.filled) desc.innerHTML = "Keine Beschreibung verfügbar.";
+    });
+}
+
 function fetchTmdbMovie(tmdbId) {
     return httpGetJson(PANEL + "/api/v1/tmdb/movie/" + encodeURIComponent(tmdbId)).catch(function () { return null; });
 }
@@ -645,6 +712,11 @@ function show(id) {
     if (id === "view-home") {
         setTimeout(function () {
             if (!document.activeElement || document.activeElement === document.body) {
+                /* Wenn wir einen zuletzt geschauten Kanal haben: direkt diesen fokussieren */
+                if (state.lastWatchedSid) {
+                    var chEl = document.querySelector('.ch[data-ch-id="' + state.lastWatchedSid + '"]');
+                    if (chEl) { try { chEl.focus(); return; } catch (e) {} }
+                }
                 try { window.ersterFokus && window.ersterFokus(); } catch (e) {}
             }
         }, 120);
@@ -2984,10 +3056,56 @@ function xmltvKlassisch(url) {
     });
 }
 
+/* 1.5.69: Ersatz-EPG vom eigenen Panel. Der Anbieter liefert sein XMLTV
+   ueber seine eigene Domain — faellt die weg (linemg0tv.xyz ist NXDOMAIN),
+   bleibt EPG komplett leer. Deshalb wie in der Android-Fassung: erst
+   Anbieter versuchen, sonst panel.smartys.tech/epg/<LAND>.xml (dort sind
+   die Zeiten auf unsere Sender abgeglichen). */
+var EPG_BACKUP_LAND = "DE";
+function epgBackupUrl() {
+    return PANEL + "/epg/" + EPG_BACKUP_LAND + ".xml";
+}
+function xmltvHatDaten() {
+    var x = state.xmltv;
+    if (!x || !x.ready || !x.byId) return false;
+    for (var k in x.byId) {
+        if (Object.prototype.hasOwnProperty.call(x.byId, k)) return true;
+    }
+    return false;
+}
 function loadXmltv() {
-    var p = primaryProvider();
-    var url = (p.server_url || "").replace(/\/+$/, "") + "/xmltv.php?username=" + encodeURIComponent(p.username) + "&password=" + encodeURIComponent(p.password);
-    return loadXmltvUrl(url);
+    var p = primaryProvider() || {};
+    var base = (p.server_url || "").replace(/\/+$/, "");
+    var ersterVersuch;
+    if (base) {
+        ersterVersuch = loadXmltvUrl(base + "/xmltv.php?username=" + encodeURIComponent(p.username) + "&password=" + encodeURIComponent(p.password));
+    } else {
+        ersterVersuch = Promise.resolve();
+    }
+    return ersterVersuch.then(function () {
+        if (xmltvHatDaten()) return;
+        return loadXmltvUrl(epgBackupUrl());
+    }).catch(function () {
+        return loadXmltvUrl(epgBackupUrl());
+    }).then(function () {
+        nachXmltvGeladen();
+    });
+}
+
+/* 1.5.70/1.5.73: Nach jedem EPG-Laden die sichtbaren Listen nachziehen. */
+function nachXmltvGeladen() {
+    try {
+        if (!state.tab || state.tab === "live") {
+            renderLiveChannels();
+        }
+        if (state.tab === "epg") {
+            renderEpg();
+        }
+        var osd = document.getElementById("osd");
+        if (state.currentView === "view-player" && state.currentPlayback && osd && !osd.classList.contains("hidden")) {
+            updateOsdData();
+        }
+    } catch (e) {}
 }
 
 /* Beliebiges XMLTV laden (Provider, Panel oder epg.pw im Demo-Modus). */
@@ -3104,17 +3222,36 @@ function normName(n) {
         .replace(/uhd/g, "").replace(/fhd/g, "").replace(/hd/g, "").replace(/4k/g, "")
         .replace(/ä/g, "a").replace(/ö/g, "o").replace(/ü/g, "u").replace(/ß/g, "ss")
         .replace(/\./g, "").replace(/:/g, "").replace(/\+/g, "").replace(/&/g, "")
-        .replace(/\(/g, "").replace(/\)/g, "").replace(/!/g, "").replace(/ /g, "").trim();
+        .replace(/\(/g, "").replace(/\)/g, "").replace(/\[/g, "").replace(/\]/g, "")
+        .replace(/!/g, "").replace(/ /g, "").trim();
+}
+
+/* 1.5.69: Namensvettern zwischen Anbieter-Liste und Ersatz-EPG.
+   Der Anbieter schreibt "DE - ARD", rytec nennt den Sender "Das Erste". */
+var EPG_ALIAS = {
+    "ard": "daserste",
+    "erstes": "daserste",
+    "skycinemapremieren": "skycinemapremiere"
+};
+
+/* Liefert die EPG-Kanal-ID: erst die Anbieter-ID, sonst der Name
+   (inkl. Alias). Wird von OSD und EPG-Raster gemeinsam benutzt. */
+function epgKanalId(ch) {
+    if (!ch || !state.xmltv) return "";
+    var id = ch.epg_channel_id;
+    if (id && state.xmltv.byId[id] && state.xmltv.byId[id].length) return id;
+    var n = normName(ch.name);
+    var treffer = state.xmltv.byName[n] || (EPG_ALIAS[n] ? state.xmltv.byName[EPG_ALIAS[n]] : "");
+    return treffer || "";
 }
 
 function nowNext(ch) {
-    var progs = state.xmltv ? state.xmltv.byId[ch.epg_channel_id] : null;
-    if (!progs || progs.length === 0) {
-        if (state.xmltv && !ch.epg_channel_id) {
-            var id = state.xmltv.byName[normName(ch.name)];
-            if (id) progs = state.xmltv.byId[id];
-        }
-    }
+    /* 1.5.69: erst die EPG-Kanal-ID, dann immer der Name. Vorher lief die
+       Namenszuordnung nur bei Sendern OHNE epg_channel_id — beim Ersatz-EPG
+       (rytec-IDs wie "ComedyCentral.de") passt die Anbieter-ID aber nie,
+       deshalb kam dort nie Programm an. */
+    var kid = epgKanalId(ch);
+    var progs = (kid && state.xmltv) ? state.xmltv.byId[kid] : null;
     if (!progs || progs.length === 0) return null;
     var now = Date.now();
     var cur = null;
@@ -3271,6 +3408,7 @@ function renderLiveChannels() {
     var vorherSid = null;
     var a0 = document.activeElement;
     if (a0 && a0.getAttribute && el.contains(a0)) vorherSid = a0.getAttribute("data-ch-id");
+    if (!vorherSid && state.lastWatchedSid) vorherSid = state.lastWatchedSid;
 
     var shown = computeVisibleChannels();
     var cnt = document.getElementById("live-count");
@@ -3284,6 +3422,7 @@ function renderLiveChannels() {
     behaelter.style.height = (shown.length * CH_ZEILEN_H) + "px";
     el.appendChild(behaelter);
 
+    /* 1.5.73: Cache-Grenzen zuruecksetzen, damit zeichneBereich() neu aufbaut */
     var letzteVon = -2, letzteBis = -2;
 
     function zeichneBereich() {
@@ -3303,10 +3442,17 @@ function renderLiveChannels() {
             var fav = state.favorites[c.stream_id] ? " ★" : "";
             var lock = prefs.isLocked(c.stream_id) ? " 🔒" : "";
             var num = (nummernEin() && c.num) ? c.num + "  " : "";
+            var saubererName = cleanDisplayTitle(c.name);
+            var logoHtml = c.stream_icon
+                ? '<div class="ch-logo-box"><img class="ch-logo-img" src="' + esc(c.stream_icon) + '" loading="lazy" alt="" onerror="this.parentNode.style.display=\'none\'"></div>'
+                : '';
             stueck.push('<div class="ch" tabindex="0" data-ch-id="' + esc(c.stream_id) + '"' +
                 ' style="position:absolute;top:' + (z * CH_ZEILEN_H) + 'px;left:0;right:8px">' +
-                '<div class="ch-name">' + esc(num + c.name) + fav + lock + '</div>' +
-                '<div class="ch-epg">' + (nn && nn.now ? epgLine(nn.now, nn.next) : (state.demo ? "" : "Keine EPG-Daten")) + '</div></div>');
+                logoHtml +
+                '<div class="ch-text">' +
+                '<div class="ch-name">' + esc(num + saubererName) + fav + lock + '</div>' +
+                '<div class="ch-epg">' + (nn && nn.now ? epgLine(nn.now, nn.next) : (state.demo ? "" : "Keine EPG-Daten")) + '</div>' +
+                '</div></div>');
         }
         behaelter.innerHTML = stueck.join("");
         if (aktivSid) {
@@ -3354,10 +3500,21 @@ function renderLiveChannels() {
 
     /* Scrollposition restaurieren, dann zeichnen - und zwar BEVOR
        scrollTop gesetzt wird nichts gerendert, weil onscroll drosselt. */
+    letzteVon = -2; letzteBis = -2;
     el.scrollTop = vorherScroll;
     zeichneBereich();
 
     if (vorherSid && state.chansIdx[String(vorherSid)] !== undefined) {
+        var sIdx = state.chansIdx[String(vorherSid)];
+        /* Wenn kein vorherScroll da war (oder Scroll ganz oben, aber Sender weiter unten):
+           In den sichtbaren Bereich scrollen */
+        var sTop = sIdx * CH_ZEILEN_H;
+        var elH = el.clientHeight || 800;
+        if (el.scrollTop > sTop || el.scrollTop + elH < sTop + CH_ZEILEN_H) {
+            el.scrollTop = Math.max(0, sTop - Math.floor(elH / 2));
+            letzteVon = -2; letzteBis = -2;
+            zeichneBereich();
+        }
         var f = behaelter.querySelector('.ch[data-ch-id="' + vorherSid + '"]');
         if (f) { try { f.focus(); } catch (e) {} }
     }
@@ -3673,12 +3830,12 @@ function openMovieDetail(m) {
         (canResume ? '<button class="btn-ghost" id="md-restart">↺ Von vorne</button>' : '') +
         '<button class="btn-ghost" id="md-trailer" style="display:none">▶ Trailer</button>' +
         '<button class="btn-ghost" id="md-imdb">IMDb</button>' +
-        '<button class="btn-ghost" id="md-fs">Filmstarts</button>' +
         '<button class="btn-ghost" id="md-watch">' + (watchHas("movie", m.stream_id) ? '✓ Gemerkt' : '☆ Merken') + '</button>' +
         '<button class="btn-ghost" id="md-fav">' + (state.favorites["movie:" + m.stream_id] ? '★ Favorit' : '☆ Favorit') + '</button>' +
         '</div>' +
         '<div class="chips" id="md-info"></div>' +
         '<div class="detail-desc" id="md-desc">Beschreibung wird geladen…</div>' +
+        '<div class="detail-imdb hidden" id="md-imdb-box"></div>' +
         '</div>';
 
     /* 1.5.9: Hero-Ansicht — das Bild liegt voll im Hintergrund, die
@@ -3714,17 +3871,12 @@ function openMovieDetail(m) {
         playVod(movieUrl(m.stream_id, m.container_extension || "mp4"), m.name, "vod:movie:" + m.stream_id, 0);
     };
     /* Nur Verweise, kein Scraping (filmstarts.de sperrt /suchen/ per robots.txt) */
+    /* v1.5.64: IMDb-Daten direkt in der App (kein QR mehr - Wunsch Smarty 06.12.2026). */
     document.getElementById("md-imdb").onclick = function () {
-        var imdbId = this.getAttribute("data-imdb-id");
-        if (imdbId) {
-            showQrOverlay("IMDb — " + m.name, "https://www.imdb.com/title/" + imdbId + "/");
-        } else {
-            var q = encodeURIComponent(m.name + (movieYear(m) ? " " + movieYear(m) : ""));
-            showQrOverlay("IMDb — " + m.name, "https://www.imdb.com/find/?q=" + q);
-        }
-    };
-    document.getElementById("md-fs").onclick = function () {
-        showQrOverlay("Filmstarts — " + m.name, "https://www.filmstarts.de/suche/?q=" + encodeURIComponent(m.name));
+        var box = document.getElementById("md-imdb-box");
+        if (!box) return;
+        box.classList.toggle("hidden");
+        if (!box.classList.contains("hidden")) imdbBoxZeichnen(m);
     };
     document.getElementById("md-watch").onclick = function () {
         watchToggle("movie", m);
@@ -3775,6 +3927,9 @@ function openMovieDetail(m) {
             }).catch(function () {});
         })();
     }
+
+    /* v1.5.64: immer laden - unabhaengig vom IMDb-Umschalter in den Einstellungen */
+    detailZusatzLaden(m);
 
     if (m.tmdb) {
         fetchTmdbMovie(m.tmdb).then(function (meta) {
@@ -3953,11 +4108,9 @@ function renderEpg() {
         var ch = state.channels[ci];
         if (epgPrefs.isHidden(ch.stream_id)) continue;
         if (epgVisCats.indexOf(ch.category_id) < 0) continue;
-        var progs = (state.xmltv.byId[ch.epg_channel_id] || []);
-        if (progs.length === 0 && !ch.epg_channel_id) {
-            var bid = state.xmltv.byName[normName(ch.name)];
-            if (bid) progs = state.xmltv.byId[bid] || [];
-        }
+        /* 1.5.69: gemeinsame Zuordnung (Anbieter-ID, sonst Name/Alias) */
+        var gid = epgKanalId(ch);
+        var progs = gid ? (state.xmltv.byId[gid] || []) : [];
         var eintraege = [];
         for (var pi2 = 0; pi2 < progs.length; pi2++) {
             var pr = progs[pi2];
@@ -4066,6 +4219,7 @@ function playLive(ch) {
 
 function playLiveNoGate(ch) {
     zapPrefetchAbort();   /* laufenden Warm-Up-Request sauber schliessen */
+    state.lastWatchedSid = ch.stream_id;
     state.currentPlayback = { url: (ch.__demoUrl || liveUrl(ch.stream_id, ch.__pi || 0)), title: ch.name, kind: "live", channelId: ch.stream_id, channel: ch };
     startPlayback();
     markWatched(ch.stream_id);
@@ -4337,8 +4491,14 @@ function playHlsJs(url, cb, video) {
 function startPlayback() {
     var cb = state.currentPlayback;
     show("view-player");
-    document.getElementById("player-title").textContent = cb.title;
+    var vp = document.getElementById("view-player");
+    vp.classList.add("ui-visible");
+    document.getElementById("player-title").textContent = cleanDisplayTitle(cb.title);
     var video = document.getElementById("video");
+    /* 1.5.66: keine nativen Player-Regler mehr — die ueberlagern das OSD und
+       ersetzen es durch eine nackte Leiste (Logo/EPG/Uhrzeit weg).
+       Play/Pause laeuft ueber die Medientasten, siehe Tastenhandler. */
+    video.controls = false;
 
     if (state.hls) { try { state.hls.destroy(); } catch (e) {} state.hls = null; }
     /* Vorheriges natives Setup sauber ausraeumen */
@@ -4389,7 +4549,18 @@ function startPlayback() {
         };
     }
 
-    showOsd();
+    var osd = document.getElementById("osd");
+    if (osd) osd.classList.remove("hidden");
+    /* 1.5.76: OSD beim Senderwechsel/Start einblenden, sobald das erste Videobild laeuft */
+    var video = document.getElementById("video");
+    if (video) {
+        var videoStartOsd = function () {
+            showOsd(5000);
+        };
+        video.addEventListener("playing", videoStartOsd, { once: true });
+        video.addEventListener("loadedmetadata", videoStartOsd, { once: true });
+    }
+    showOsd(5000);
     state.creditsShown = false;
     if (cb.kind === "live") startWatchdog(); else stopWatchdog();
 }
@@ -4420,6 +4591,11 @@ function osdZu() {
     state.osdTicker = null;
     var osd = document.getElementById("osd");
     if (osd) osd.classList.add("hidden");
+    /* 1.5.66: Kopfzeile (Titel/Zurueck) verschwindet mit dem OSD */
+    var vp = document.getElementById("view-player");
+    if (vp) vp.classList.remove("ui-visible");
+    var bb = document.getElementById("btn-back");
+    if (bb && document.activeElement === bb) { try { bb.blur(); } catch (e) {} }
 }
 
 function updateOsdData() {
@@ -4430,44 +4606,111 @@ function updateOsdData() {
     var prog = document.getElementById("osd-progress");
     var links = document.getElementById("osd-elapsed");
     var rechts = document.getElementById("osd-remain");
+    /* 1.5.67: OSD wie in der Android-Fassung aufgebaut — Kopfzeile mit
+       Logo/Kanal/Unterzeile/Uhr, darunter der EPG-Block, dann der Balken. */
+    var sub = document.getElementById("osd-sub");
+    var epgBox = document.getElementById("osd-epg");
+    var nowTime = document.getElementById("osd-now-time");
+    var nowTitle = document.getElementById("osd-now-title");
+    var nowEnd = document.getElementById("osd-now-end");
+    var nextEl = document.getElementById("osd-next");
     document.getElementById("osd-clock").textContent = new Date().toTimeString().slice(0, 5);
 
     if (cb.kind === "live") {
-        var nn = cb.channel ? nowNext(cb.channel) : null;
-        document.getElementById("osd-epg").innerHTML = (nn && nn.now) ? epgLine(nn.now, nn.next) : "";
-        if (nn && nn.now && nn.now.stop > nn.now.start) {
-            bar.classList.remove("hidden");
-            var teil = (Date.now() - nn.now.start) / (nn.now.stop - nn.now.start);
-            prog.style.width = Math.min(100, Math.max(0, Math.round(teil * 100))) + "%";
-            links.textContent = hhmm(nn.now.start) + " – " + hhmm(nn.now.stop);
-            rechts.textContent = "noch " + fmtRestMs(nn.now.stop);
+        var ch = cb.channel || null;
+        var teile = [];
+        if (ch && ch.num) teile.push("Kanal " + ch.num);
+        if (ch && ch.categoryName) teile.push(ch.categoryName);
+        sub.textContent = teile.join("  ·  ");
+        if (teile.length) sub.classList.remove("hidden"); else sub.classList.add("hidden");
+
+        var nn = ch ? nowNext(ch) : null;
+        epgBox.classList.remove("hidden");
+        if (nn && nn.now) {
+            nowTime.textContent = hhmm(nn.now.start);
+            nowTitle.textContent = nn.now.title || "";
+            nowEnd.textContent = nn.now.stop
+                ? (hhmm(nn.now.stop) + "  ·  noch " + fmtRestMs(nn.now.stop))
+                : "";
+            if (nn.now.stop > nn.now.start) {
+                bar.classList.remove("hidden");
+                var teil = (Date.now() - nn.now.start) / (nn.now.stop - nn.now.start);
+                prog.style.width = Math.min(100, Math.max(0, Math.round(teil * 100))) + "%";
+            } else {
+                bar.classList.add("hidden");
+            }
+            if (nn.next && nn.next.title) {
+                nextEl.textContent = "Danach:  " + hhmm(nn.next.start) + "  " + nn.next.title;
+                nextEl.classList.remove("hidden");
+            } else {
+                nextEl.classList.add("hidden");
+            }
         } else {
+            nowTime.textContent = "";
+            nowTitle.textContent = "Kein EPG für diesen Kanal";
+            nowEnd.textContent = "";
             bar.classList.add("hidden");
-            links.textContent = "LIVE";
-            rechts.textContent = "";
+            nextEl.classList.add("hidden");
         }
+        links.textContent = "";
+        rechts.textContent = "";
     } else {
+        sub.classList.add("hidden");
+        epgBox.classList.add("hidden");            /* VOD: kein EPG, nur Balken */
         var d = video.duration || 0, t = video.currentTime || 0;
-        document.getElementById("osd-epg").innerHTML = "";
+        bar.classList.remove("hidden");
         if (d > 0) {
-            bar.classList.remove("hidden");
             prog.style.width = Math.min(100, Math.round(t / d * 100)) + "%";
-            links.textContent = fmtMs(t * 1000) + " von " + fmtMs(d * 1000);
+            var pauseMark = video.paused ? " · ⏸" : "";
+            links.textContent = fmtMs(t * 1000) + " von " + fmtMs(d * 1000) + pauseMark;
             rechts.textContent = "-" + fmtMs((d - t) * 1000);
         } else {
-            bar.classList.add("hidden");
-            links.textContent = fmtMs(t * 1000);
+            prog.style.width = "0%";
+            links.textContent = fmtMs(t * 1000) + (video.paused ? " · ⏸" : "");
             rechts.textContent = "";
         }
     }
 }
 
-function showOsd() {
+function cleanDisplayTitle(t) {
+    if (!t) return "";
+    var s = String(t).trim();
+    var prev = "";
+    while (prev !== s) {
+        prev = s;
+        /* 1. Klammer-Tags/Prefixe: [DE], (DE), |DE|, [4K], [FHD], etc. */
+        s = s.replace(/^(?:\[[^\]]{1,10}\]|\([^\)]{1,10}\)|\|[^\|]{1,10}\|)\s*/i, "");
+        /* 2. 2-4 Buchstaben Laenderkuerzel mit Trennzeichen: DE -, TR :, UK |, USA /, etc. */
+        s = s.replace(/^[A-Za-z]{2,4}\s*[-:|/•~]\s*/, "");
+        /* 3. 2 Buchstaben Laenderkuerzel direkt mit Bindestrich (z.B. DE-RTL, aber nicht DELAY) */
+        s = s.replace(/^[A-Za-z]{2}-(?!([A-Za-z]{3,}\b))/, "");
+    }
+    return s.trim() || t;
+}
+
+function showOsd(dauerMs) {
     var cb = state.currentPlayback;
     if (!cb) return;
     var osd = document.getElementById("osd");
     osd.classList.remove("hidden");
-    document.getElementById("osd-title").textContent = cb.title;
+    /* 1.5.66: Kopfzeile (Titel + Zurueck) erscheint zusammen mit dem OSD */
+    var vp = document.getElementById("view-player");
+    if (vp) vp.classList.add("ui-visible");
+    document.getElementById("osd-title").textContent = cleanDisplayTitle(cb.title);
+    /* 1.5.66/1.5.67: Senderlogo im festen Feld (immer gleiche Groesse) */
+    var logoBox = document.getElementById("osd-logo-box");
+    var logoImg = document.getElementById("osd-logo");
+    if (logoBox && logoImg) {
+        var src = (cb.channel && cb.channel.stream_icon) ? cb.channel.stream_icon : "";
+        logoImg.onerror = function () { logoBox.classList.add("hidden"); };
+        if (src) {
+            if (logoImg.getAttribute("src") !== src) logoImg.setAttribute("src", src);
+            logoBox.classList.remove("hidden");
+        } else {
+            logoImg.removeAttribute("src");
+            logoBox.classList.add("hidden");
+        }
+    }
     clearTimeout(state.osdTimer);
     clearTimeout(state.osdTicker);
     updateOsdData();
@@ -4478,7 +4721,7 @@ function showOsd() {
         updateOsdData();
         state.osdTicker = setTimeout(tick, 1000);
     }, 1000);
-    state.osdTimer = setTimeout(osdZu, 8000);
+    state.osdTimer = setTimeout(osdZu, dauerMs || 5000);
 }
 
 /* ---------------------------------------------------------------------
@@ -5532,8 +5775,9 @@ function memguardTick() {
    DOM-Zeilen), deshalb geht das bedenkenlos bei jedem Wechsel. */
 function homeViewsFrisch() {
     if (state.channels && state.channels.length) {
-        var lc = document.getElementById("live-channels");
-        if (!lc || lc.childElementCount === 0) renderLiveChannels();
+        /* 1.5.73: Immer neu zeichnen, wenn man aus dem Player zurueckkommt,
+           damit frisches EPG sofort in den Zeilen sichtbar ist! */
+        renderLiveChannels();
         var lk = document.getElementById("live-categories");
         if (!lk || lk.childElementCount === 0) renderLiveCategories();
     }
@@ -6141,6 +6385,7 @@ function init() {
     window.fokusGruppe = function (el) {
         if (!el || el === document.body) return null;
         if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return "search";
+        if (el.classList && el.classList.contains("search-row")) return "search";
         if (el.closest(".menu-overlay:not(.hidden)")) return "menu";
         if (el.closest(".tabs")) return "tabs";
         if (el.closest(".topbar-right")) return "topbar";
@@ -6156,7 +6401,7 @@ function init() {
     window.fokusListe = function (gruppe) {
         var sel = {
             tabs: ".tabs .tab",
-            search: ".pane:not(.hidden) .search",
+            search: ".pane:not(.hidden) .search-row",
             topbar: ".topbar-right button",
             cats: "#live-categories .cat",
             chans: "#live-channels .ch",
@@ -6215,6 +6460,13 @@ function init() {
            wandern - genau das, was Smarty vermisst hat. */
         if (gruppe0 === "tabs" || gruppe0 === "topbar") {
             if (gruppe0 === "topbar" && delta < 0) delta = -1;
+            /* 1.5.201: unter der Tab-Zeile liegt die Suchzeile - ein Druck
+               nach unten fuehrt genau dorthin (vorher war sie nur mit dem
+               Zeiger erreichbar). */
+            if (gruppe0 === "tabs" && delta > 0) {
+                var sl0 = fokusListe("search");
+                if (sl0.length) { fokusSetzen(sl0[0]); return true; }
+            }
             var ziel0 = gruppe0 === "topbar" ? "tabs"
                 : (state.tab === "cam") ? "cam"
                 : (state.tab === "live" || !state.tab) ? "cats" : "vcats";
@@ -6230,9 +6482,24 @@ function init() {
         if (!gruppe) return ersterFokus() || true;   /* true = Taste verbraucht */
         var liste = fokusListe(gruppe);
         if (!liste.length) return false;
+        /* 1.5.201: die Suchzeile ist eine eigene Stufe zwischen Tab-Leiste
+           und Inhalt: hoch -> Tabs, runter -> Liste. */
+        if (gruppe === "search") {
+            if (delta < 0) {
+                fokusSetzen(document.querySelector(".tabs .tab.active") || document.querySelector(".tabs .tab"));
+            } else {
+                var slz = fokusListe((state.tab === "live" || !state.tab) ? "chans" : "grid");
+                if (slz.length) fokusSetzen(slz[0]);
+            }
+            return true;
+        }
         var i = liste.indexOf(el);
         if (i < 0) { fokusSetzen(delta > 0 ? liste[0] : liste[liste.length - 1]); return true; }
         var ziel = i + delta;
+        if (delta < 0 && i === 0 && (gruppe === "cats" || gruppe === "vcats")) {
+            var slu = fokusListe("search");
+            if (slu.length) { fokusSetzen(slu[0]); return true; }
+        }
         if (ziel < 0 || ziel >= liste.length) {
             /* Am Rand der Spalte: in die naechste Zeile wechseln.
                WICHTIG (1.5.1): das Suchfeld ist Absicht NICHT mehr Teil der
@@ -6358,9 +6625,11 @@ function init() {
             var bz = bi + delta;
             if (bz >= 0 && bz < bl.length) { fokusSetzen(bl[bz]); return true; }
             if (delta > 0) {
-                /* rechts am Rand: in das Suchfeld des aktiven Pane */
-                var sf = document.querySelector(".pane:not(.hidden) .search");
-                if (sf) { fokusSetzen(sf); return true; }
+                /* 1.5.201: rechts endet die Topbar. Der fruehere Sprung ins
+                   Suchfeld war wirkungslos: die Regel "Rechts verlaesst das
+                   Feld" hat den Fokus im selben Tastendruck wieder auf die
+                   Topbar zurueckgeholt. Die Suche haengt jetzt in der
+                   Senkrechten (Tabs -> Suche -> Liste). */
                 return true;
             }
             var t0 = fokusListe("tabs");
@@ -6391,6 +6660,14 @@ function init() {
         if (gruppe0 === "grid") return navGrid(state.tab === "series" ? "series" : "movies", delta, false);
         var el = document.activeElement;
         var gruppe = fokusGruppe(el);
+        /* 1.5.201: aus der Suchzeile nach rechts in die Topbar-Knoepfe */
+        if (gruppe === "search") {
+            if (delta > 0) {
+                var tbs = fokusListe("topbar");
+                if (tbs.length) fokusSetzen(tbs[0]);
+            }
+            return true;
+        }
         var reihenfolge = gruppe === "menu" ? ["menu"]
             : (state.tab === "cam") ? ["tabs", "cam"]
             : (state.tab === "live" || !state.tab) ? ["tabs", "cats", "chans"]
@@ -6425,6 +6702,62 @@ function init() {
            (keine feste Dauer). */
         if (state.currentView === "view-player") {
             var kp = e.keyCode;
+            /* 1.5.76: Kanalwechsel per Programm-Tasten (CH+/CH- bzw. PageUp/PageDown)
+               WebOS Fernbedienung: ChannelUp = 33, ChannelDown = 34 */
+            if (kp === 33 || kp === 34) {
+                var curCb = state.currentPlayback;
+                if (curCb && curCb.kind === "live" && state.visibleChans && state.visibleChans.length) {
+                    var curIdx = state.chansIdx ? state.chansIdx[String(curCb.channelId)] : -1;
+                    if (curIdx >= 0) {
+                        var nextIdx = kp === 33 ? curIdx - 1 : curIdx + 1;
+                        if (nextIdx >= 0 && nextIdx < state.visibleChans.length) {
+                            var nxtCh = state.visibleChans[nextIdx];
+                            if (nxtCh) {
+                                e.preventDefault();
+                                playLive(nxtCh);
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            /* 1.5.75: Bei offenem OSD / Topbar kann mit Pfeiltaste HOCH (38)
+               oder LINKS (37 im Live-TV) der "Zurück"-Knopf fokussiert werden,
+               bzw. mit RUNTER (40) wieder defokussiert werden. */
+            var btnB = document.getElementById("btn-back");
+            var vpEl = document.getElementById("view-player");
+            var uiOffen = vpEl && vpEl.classList.contains("ui-visible");
+
+            if (uiOffen && btnB) {
+                if (kp === 38 || (kp === 37 && state.currentPlayback && state.currentPlayback.kind === "live")) {
+                    /* Nach oben oder links -> Zurück-Knopf anspringen */
+                    btnB.focus();
+                    /* Timer verlängern, damit der Nutzer Zeit zum Drücken hat */
+                    if (typeof showOsd === "function") showOsd(8000);
+                    e.preventDefault();
+                    return;
+                }
+                if (kp === 40 && document.activeElement === btnB) {
+                    /* Nach unten -> Fokus von Zurück-Knopf lösen */
+                    btnB.blur();
+                    e.preventDefault();
+                    return;
+                }
+            }
+
+            /* 1.5.66: Medientasten steuern die Wiedergabe — die nativen Regler
+               sind aus, sonst gibt es keinen Weg zu pausieren. */
+            if (kp === 415 || kp === 19 || kp === 179) {
+                var vpp = document.getElementById("video");
+                if (vpp) {
+                    if (vpp.paused) { try { vpp.play(); } catch (e1) {} }
+                    else { try { vpp.pause(); } catch (e2) {} }
+                }
+                showOsd();
+                e.preventDefault();
+                return;
+            }
             if (kp !== 37 && kp !== 39) return;
             var vp = document.getElementById("video");
             var cbp = state.currentPlayback;
@@ -6499,6 +6832,20 @@ function init() {
             var l = fokusListe(ziel);
             if (l.length) fokusSetzen(l[0]);
         }
+    }, true);
+
+    /* 1.5.201: OK auf der Suchzeile legt den Fokus ins Feld - erst damit
+       oeffnet das Geraet die Bildschirmtastatur. */
+    document.addEventListener("keydown", function (e) {
+        if (e.keyCode !== 13 && e.keyCode !== 29443) return;
+        var el = document.activeElement;
+        if (!el || !el.classList || !el.classList.contains("search-row")) return;
+        var feld = null;
+        try { feld = el.querySelector("input, textarea"); } catch (errF) {}
+        if (!feld) return;
+        e.preventDefault();
+        e.stopPropagation();
+        try { feld.focus(); } catch (errG) {}
     }, true);
 
     /* Menue-Buttons: Enter explizit behandeln und die Propagierung
@@ -6603,9 +6950,23 @@ function init() {
         }
         if (state.currentView === "view-player" && (e.keyCode === 13 || e.keyCode === 29443)) {
             var osd = document.getElementById("osd");
-            if (osd.classList.contains("hidden")) showOsd(); else osd.classList.add("hidden");
+            if (osd.classList.contains("hidden")) showOsd(); else osdZu();
         }
     });
+
+    /* 1.5.66: Mausbewegung im Player blendet OSD + Kopfzeile ein, Verlassen
+       der Flaeche blendet sie aus. Am Fernseher passiert das nie, am PC-Debug
+       verhaelt es sich wie erwartet. */
+    (function () {
+        var vpEl = document.getElementById("view-player");
+        if (!vpEl) return;
+        vpEl.addEventListener("mousemove", function () {
+            if (state.currentView === "view-player") showOsd();
+        });
+        vpEl.addEventListener("mouseleave", function () {
+            if (state.currentView === "view-player") osdZu();
+        });
+    })();
 
     /* startFlow() läuft oben über ensureIdentity().then(startFlow) */
 }

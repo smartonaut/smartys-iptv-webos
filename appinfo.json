@@ -1,25 +1,25 @@
 {
-  "id": "com.smartys.tech",
-  "version": "1.5.62",
-  "vendor": "Smartys",
-  "type": "web",
-  "main": "index.html",
-  "title": "Smartys Player",
-  "icon": "icon.png",
-  "largeIcon": "icon-large.png",
-  "iconColor": "#0B0E14",
-  "resolution": "1920x1080",
-  "screenSaverProperties": {
-    "preferredType": 2
-  },
-  "bgColor": "#0B0E14",
-  "disableBackHistoryAPI": true,
-  "allowVideoCapture": false,
-  "splashBackground": "splash.png",
-  "requiredPermissions": [
-    "networking",
-    "network.query",
-    "network.connection",
-    "time.query"
-  ]
+    "id": "com.smartys.tech",
+    "version": "1.5.78",
+    "vendor": "Smartys",
+    "type": "web",
+    "main": "index.html",
+    "title": "Smartys Player",
+    "icon": "icon.png",
+    "largeIcon": "icon-large.png",
+    "iconColor": "#0B0E14",
+    "resolution": "1920x1080",
+    "screenSaverProperties": {
+        "preferredType": 2
+    },
+    "bgColor": "#0B0E14",
+    "disableBackHistoryAPI": true,
+    "allowVideoCapture": false,
+    "splashBackground": "splash.png",
+    "requiredPermissions": [
+        "networking",
+        "network.query",
+        "network.connection",
+        "time.query"
+    ]
 }
