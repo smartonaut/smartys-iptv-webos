@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.78";
+var APP_VERSION = "1.5.80";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -3073,6 +3073,39 @@ function xmltvHatDaten() {
     }
     return false;
 }
+function xmltvZusammenfuehren(providerEpg, backupEpg) {
+    if (!providerEpg || !providerEpg.ready) return backupEpg || providerEpg;
+    if (!backupEpg || !backupEpg.ready) return providerEpg;
+    var merged = { byId: {}, byName: {}, ready: true,
+        geladenUm: Math.max(providerEpg.geladenUm || 0, backupEpg.geladenUm || 0) };
+    var k;
+    /* Provider immer zuerst: vorhandene IDs und Namen werden nicht ersetzt. */
+    for (k in providerEpg.byId || {}) {
+        if (Object.prototype.hasOwnProperty.call(providerEpg.byId, k)) merged.byId[k] = providerEpg.byId[k];
+    }
+    for (k in providerEpg.byName || {}) {
+        if (Object.prototype.hasOwnProperty.call(providerEpg.byName, k)) merged.byName[k] = providerEpg.byName[k];
+    }
+    for (k in backupEpg.byId || {}) {
+        if (Object.prototype.hasOwnProperty.call(backupEpg.byId, k) &&
+            (!merged.byId[k] || !merged.byId[k].length)) merged.byId[k] = backupEpg.byId[k];
+    }
+    for (k in backupEpg.byName || {}) {
+        if (!Object.prototype.hasOwnProperty.call(backupEpg.byName, k)) continue;
+        var altId = merged.byName[k];
+        if (!altId || !merged.byId[altId] || !merged.byId[altId].length) merged.byName[k] = backupEpg.byName[k];
+    }
+    return merged;
+}
+function ladePanelEpgErgaenzend() {
+    var providerEpg = state.xmltv;
+    return loadXmltvUrl(epgBackupUrl()).then(function () {
+        state.xmltv = xmltvZusammenfuehren(providerEpg, state.xmltv);
+    }).catch(function () {
+        /* Ein Panel-Fehler darf vorhandene Provider-Daten niemals loeschen. */
+        state.xmltv = providerEpg;
+    });
+}
 function loadXmltv() {
     var p = primaryProvider() || {};
     var base = (p.server_url || "").replace(/\/+$/, "");
@@ -3082,11 +3115,10 @@ function loadXmltv() {
     } else {
         ersterVersuch = Promise.resolve();
     }
-    return ersterVersuch.then(function () {
-        if (xmltvHatDaten()) return;
-        return loadXmltvUrl(epgBackupUrl());
-    }).catch(function () {
-        return loadXmltvUrl(epgBackupUrl());
+    /* Nicht nur bei komplett leerem Provider: auch einzelne fehlende Sender
+       (VOX, sixx, 3sat, arte, ...) werden aus dem Panel ergaenzt. */
+    return ersterVersuch.catch(function () {}).then(function () {
+        return ladePanelEpgErgaenzend();
     }).then(function () {
         nachXmltvGeladen();
     });
@@ -3231,7 +3263,8 @@ function normName(n) {
 var EPG_ALIAS = {
     "ard": "daserste",
     "erstes": "daserste",
-    "skycinemapremieren": "skycinemapremiere"
+    "skycinemapremieren": "skycinemapremiere",
+    "deluxemusik": "deluxemusic"
 };
 
 /* Liefert die EPG-Kanal-ID: erst die Anbieter-ID, sonst der Name
