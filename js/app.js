@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.81";
+var APP_VERSION = "1.5.82";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -3201,7 +3201,10 @@ function parseXmltv(xml) {
             var stop = parseXmltvTime((attrs.match(/stop="([^"]*)"/) || [])[1]);
             var title = (m[2].match(/<title[^>]*>([\s\S]*?)<\/title>/) || [])[1] || "";
             if (channel && start > 0) {
-                var pr0 = { start: start, stop: stop, title: htmlDecode(title.trim()) };
+                var titel0 = htmlDecode(title.trim());
+                /* 1.5.82: "No Data"-Platzhalter (52 Kanaele im Panel) sind kein Programm. */
+                if (titel0 === "No Data") continue;
+                var pr0 = { start: start, stop: stop, title: titel0 };
                 if (behalte(pr0)) (byId[channel] = byId[channel] || []).push(pr0);
             }
         }
@@ -3215,7 +3218,10 @@ function parseXmltv(xml) {
             var t = el.getElementsByTagName("title")[0];
             var title = t ? t.textContent : "";
             if (channel && start > 0) {
-                var pr1 = { start: start, stop: stop, title: title.trim() };
+                var titel1 = title.trim();
+                /* 1.5.82: "No Data"-Platzhalter sind kein Programm. */
+                if (titel1 === "No Data") continue;
+                var pr1 = { start: start, stop: stop, title: titel1 };
                 if (behalte(pr1)) (byId[channel] = byId[channel] || []).push(pr1);
             }
         }
@@ -3279,7 +3285,8 @@ var EPG_ALIAS = {
     "skybundesliga9events-only": "skysportbundesliga9",
     "skybundesliga10events-only": "skysportbundesliga10",
     "skybundesligalive-event": "skysportbundesliga",
-    "pro7sat1": "prosiebensat1"
+    "pro7sat1": "prosiebensat1",
+    "skycinemapremiere24": "skycinemapremieren24"
 };
 
 /* Liefert die EPG-Kanal-ID: erst die Anbieter-ID, sonst der Name
