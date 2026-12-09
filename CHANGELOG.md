@@ -5,6 +5,16 @@ player.smartys.tech (`/download/player_webos`) ausgeliefert; Paketkennung seit
 1.5.55x `com.smartys.tech`. Ältere Einträge stehen im Forum-Thread
 https://forum.smartys.tech/d/6.
 
+## 1.5.81 — 09.12.2026
+
+- **EPG für Sky Bundesliga 1–10 wieder da:** Die Line schreibt die
+  Bundesliga-Plätze „SKY BUNDESLIGA n (UHD) [EVENTS-ONLY]“, das Panel-EPG führt
+  sie als „Sky Sport Bundesliga n“ — die Zuordnung griff nicht. 11 Alias-Einträge
+  schließen die Brücke; alle Ziele gegen die echte Panel-Datei verifiziert.
+  Betroffen waren auch Sky Bundesliga 4K (Live-Event) und die
+  Events-only-Varianten 2–10. Sky Sport 1–10, Premier League und Top Event
+  spielten bereits über die übereinstimmenden Panel-IDs.
+
 ## 1.5.80 — 06.12.2026
 
 - **EPG-Lücken bei einzelnen Sendern geschlossen:** Das Panel-EPG wird nicht mehr

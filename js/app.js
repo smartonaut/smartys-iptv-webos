@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.80";
+var APP_VERSION = "1.5.81";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -3260,11 +3260,26 @@ function normName(n) {
 
 /* 1.5.69: Namensvettern zwischen Anbieter-Liste und Ersatz-EPG.
    Der Anbieter schreibt "DE - ARD", rytec nennt den Sender "Das Erste". */
+/* 1.5.81: Die Line schreibt die Bundesliga-Plaetze "SKY BUNDESLIGA n",
+   das Panel fuehrt sie als "Sky Sport Bundesliga n" — Namensvettern wie
+   ard->daserste. Alle Ziele mit der echten Panel-Datei verifiziert. */
 var EPG_ALIAS = {
     "ard": "daserste",
     "erstes": "daserste",
     "skycinemapremieren": "skycinemapremiere",
-    "deluxemusik": "deluxemusic"
+    "deluxemusik": "deluxemusic",
+    "skybundesliga1": "skysportbundesliga1",
+    "skybundesliga2events-only": "skysportbundesliga2",
+    "skybundesliga3events-only": "skysportbundesliga3",
+    "skybundesliga4events-only": "skysportbundesliga4",
+    "skybundesliga5events-only": "skysportbundesliga5",
+    "skybundesliga6events-only": "skysportbundesliga6",
+    "skybundesliga7events-only": "skysportbundesliga7",
+    "skybundesliga8events-only": "skysportbundesliga8",
+    "skybundesliga9events-only": "skysportbundesliga9",
+    "skybundesliga10events-only": "skysportbundesliga10",
+    "skybundesligalive-event": "skysportbundesliga",
+    "pro7sat1": "prosiebensat1"
 };
 
 /* Liefert die EPG-Kanal-ID: erst die Anbieter-ID, sonst der Name
@@ -3274,8 +3289,17 @@ function epgKanalId(ch) {
     var id = ch.epg_channel_id;
     if (id && state.xmltv.byId[id] && state.xmltv.byId[id].length) return id;
     var n = normName(ch.name);
-    var treffer = state.xmltv.byName[n] || (EPG_ALIAS[n] ? state.xmltv.byName[EPG_ALIAS[n]] : "");
-    return treffer || "";
+    /* 1.5.81: Ein Anbieter-byName-Treffer auf eine ID OHNE Programme
+       (Provider-Eintraege bleiben beim Merge immer zuerst) darf den
+       Alias nicht verstopfen: Pro7Sat.1/Sky-Bundesliga-Faellen zeigte
+       state.xmltv.byName[n] = Anbieter-ID mit leerer byId-Spalte. */
+    var direkt = state.xmltv.byName[n] || "";
+    if (direkt && state.xmltv.byId[direkt] && state.xmltv.byId[direkt].length) return direkt;
+    if (EPG_ALIAS[n]) {
+        var ziel = state.xmltv.byName[EPG_ALIAS[n]] || "";
+        if (ziel && state.xmltv.byId[ziel] && state.xmltv.byId[ziel].length) return ziel;
+    }
+    return direkt;
 }
 
 function nowNext(ch) {
