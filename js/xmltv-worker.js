@@ -19,7 +19,10 @@ self.onmessage = function (e) {
 
     var xhr = new XMLHttpRequest();
     xhr.open("GET", d.url, true);
-    xhr.timeout = 45000;
+    /* 1.5.88: kurzere Fehlversuche — ein toter Anbieter-XHR soll den EPG-Start
+       nicht bis zu 45 s blockieren; das Panel-EPG (das immer mitkommt) ist
+       schneller da. */
+    xhr.timeout = 10000;
     xhr.onload = function () {
         if (xhr.status !== 200) { self.postMessage({ error: "HTTP " + xhr.status }); return; }
         try {

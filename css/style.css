@@ -21,9 +21,10 @@ html, body {
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    /* webOS: 48px rundherum waren auf 1920px rund 3 cm schwarzer Rand auf
-       allen vier Seiten. Overscan-Schutz braucht nur wenige Pixel. */
-    padding: 12px 24px;
+    /* v1.5.87: Der Overscan-Schutz-Rand (12px/24px) ist komplett weg. Auf
+       Just-Scan-Fernsehern zeigte er auf ALLEN Seiten aller Ansichten eine
+       Spalte ohne Bild (Nutzerbefund: nervt total). Alles laeuft randlos. */
+    padding: 0;
     position: relative;
 }
 

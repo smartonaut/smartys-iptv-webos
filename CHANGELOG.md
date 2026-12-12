@@ -1,5 +1,83 @@
 # Changelog — Smartys Player (webOS)
 
+
+## 1.5.91 (12.12.2026) — EPG-Cache: Sofort-EPG bei jedem Start
+
+- **EPG wird jetzt im IndexedDB gespeichert** (Kanal-Raster-Fenster).
+  Bei jedem App-Start ist das EPG damit in ~1 s da — der 30-MB-JSON-Download
+  läuft nur noch einmal pro Stunde still im Hintergrund. Vorher wurde bei
+  JEDEM Start neu geladen (10–20 s Wartezeit auf die Programmzeilen) — das
+  war der wiederkehrende „EPG lädt und lädt“-Eindruck.
+
+
+## 1.5.90 (12.12.2026) — EPG nach Versionswechsel + Cover-Retrie
+
+- **EPG-Nachzug auf beiden Boot-Wegen:** Vorher hing der automatische
+  EPG-Load nur am IndexedDB-Cache-Treffer. Nach einem Versionswechsel ist
+  der Cache leer (Cache-Key ändert sich) — dann kam das EPG erst, wenn der
+  Nutzer selbst das EPG öffnete (Fehlbefund auf dem Heim-TV bei 1.5.89:
+  kein einziger EPG-Request, obwohl die App auf view-home stand). Jetzt
+  zieht das EPG in beiden Wegen nach, mit einem In-Flight-Schutz
+  (xmltvHatDaten als Wächter).
+- **Cover-Wiederholung:** Am 4K-Screen (DPR 1) passen bis zu 20× mehr
+  Kacheln sichtbar — viele Cover-XHRs gleichzeitig; auf langsamer Line
+  failen einzelne und blieben leer. Filme- und Serien-Poster wiederholen
+  den Ladeversuch einmalig nach 2,5 s (plakatFehlgeschlagen), danach wie
+  bisher ausgeblendete Kachel.
+
+
+## 1.5.89 (12.12.2026) — EPG vom eigenen Server (JSON statt XML)
+
+- **Deine-Server-Lösung:** Die App holt das EPG jetzt zuerst vom eigenen
+  Panel — `panel.smartys.tech/epg/DE.json` (dieselbe FreEPG-Datenbank, die
+  das Panel bereits hinter `/epg/` führt). Kein 37-MB-XML-Download und kein
+  XML-Parsen mehr: JSON, natives Einlesen, Aufbau in atemenden Schritten —
+  der EPG-Kanal-Raster ist meist nach wenigen Sekunden gefüllt.
+- Nur wenn das Panel-JSON scheitert, folgt noch die klassische Kette
+  (Anbieter-XMLTV → Panel-XML) mit der bisherigen Prioritätsregeln.
+- Hintergrundbefund: die 1.5.88-Verkürzung zeigte, dass die Panel-XML
+  (37 MB) auf webOS 26 teils parse-abbricht (byId=0) bzw. den Hauptthread
+  zu lange binds — deshalb jetzt JSON-first.
+
+
+## 1.5.88 (12.12.2026) — EPG-Start ohne Fernbedienungs-Stillstand
+
+- **Worker-Ausfall sofort sichtbar:** Lädt das EPG-Worker-Skript nicht auf
+  (webOS 26 / Chrome 132 lädt file://-Worker teils gar nicht), springt die
+  App jetzt SOFORT auf den klassischen Weg um — vorher saß der Start 60 s
+  still und fror danach beim Sync-Parsen ein (Fernbedienung tot, Nutzer-
+  befund am neueren TV ~30–60 s). Zusätzlich fällt der Warne-Timer von
+  60 s auf 8 s.
+- **Schnellere Fehlversuche im EPG-Load:** toter Anbieter-XHR: 10 s statt
+  45 s (Worker) bzw. 12 s statt 30 s (klassisch) — das Panel-EPG, das
+  immer mitgeladen wird, liefert dann früher.
+
+## 1.5.87 (12.12.2026) — Randlos-Layout
+
+- **Rand-Spalte um alle Ansichten entfernt:** Der alte Overscan-Schutz
+  (`.view`-Padding 12px oben/unten, 24px links/rechts) ließ auf allen vier
+  Seiten jeder Ansicht eine Spalte ohne Bild stehen — der Nutzer sah damit
+  einen Rahmen um den kompletten Player. Padding ist jetzt 0: Player, Menüs
+  und Listen laufen full-bleed (Pixelmessung am TV: 0px an jeder Kante).
+- Die Textgrößen-Steuerung A+/A− sitzt (seit 1.5.85) in den Einstellungen
+  und lag auf Geräten mit älterem Stand (z. B. Heim-TV 1.5.82) noch nicht vor.
+
+## 1.5.85 (12.12.2026) — UI-Skalierung (A+/A−) + 4K-Layout-Korrektur
+
+- **A+/A− in den Einstellungen:** Root-Zoom in 5%-Schritten (90–130 %),
+  persistiert per localStorage (`uiskalierung`). Ziel: lesbar auf allen TVs.
+- **4K-Fassung (C6-Experimente):** webOS 26 rendert die 4K-App-Ebene mit
+  DPR 1 → alles Mini. Die C6-Variante setzt `<meta name="viewport"
+  content="width=1920">` → Layout zurueck auf 1920-CSS, Panel bleibt
+  randlos nativ 4K. Der minimale Rest-Rand ist TV-Bildformat (Just Scan).
+
+
+## 1.5.86 (12.12.2026) — A+/A− Scroll-Hotfix
+
+- Klick auf A+/A− rief renderSettings() neu auf und die Einstellungs-
+  Ansicht sprang nach oben. Jetzt: kein Re-Render, scrollTop wird
+  beim Zoom-Patch bewahrt, Statustext direkt aktualisiert.
+
 Alle Fassungen im Überblick, neueste oben. Jede Fassung ist als `.ipk` auf
 player.smartys.tech (`/download/player_webos`) ausgeliefert; Paketkennung seit
 1.5.55x `com.smartys.tech`. Ältere Einträge stehen im Forum-Thread
