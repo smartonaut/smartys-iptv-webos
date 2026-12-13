@@ -4,6 +4,19 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Smartys M3U Player</title>
+    <script>
+    /* 1.5.94: webOS-Start-Handshake so frueh wie moeglich — inline im HEAD,
+       VOR css/app.js. Messung am OLED83C67LA (webOS 26): System-Splash blieb
+       56,5 s, weil der Handshake bisher erst in init() (DOMContentLoaded)
+       kam. Die Homebrew Channel (1,5 s Splash) ruft stageReady() bereits
+       waehrend des Library-Bootstraps im Head auf. */
+    try {
+        if (window.PalmSystem && typeof PalmSystem.stageReady === "function") {
+            PalmSystem.stageReady();
+            window.__srInlineAt = Date.now();   /* Nachweis-Marker */
+        }
+    } catch (e) { window.__srInlineErr = String(e); }
+    </script>
     <link rel="stylesheet" href="css/style.css">
 </head>
 <body>

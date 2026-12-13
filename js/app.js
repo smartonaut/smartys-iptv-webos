@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.91";
+var APP_VERSION = "1.5.96";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -2761,6 +2761,9 @@ function renderPairQr() {
 }
 
 function afterUnlock() {
+    /* 1.5.92: zweiter Handshake-Stups, sobald die UI wirklich steht —
+       abgesichert, mehrfache Aufrufe sind auf webOS ein No-Op. */
+    try { if (window.PalmSystem && typeof PalmSystem.stageReady === "function") PalmSystem.stageReady(); } catch (e) {}
     var hasProviders = lsGet("providers_json", null);
     if (hasProviders) {
         state.providers = hasProviders;
@@ -6153,6 +6156,12 @@ function plakatFehlgeschlagen(img) {
  * ===================================================================== */
 
 function init() {
+    /* 1.5.92: webOS-Start-Handshake — OHNE stageReady() haelt webOS 26 die
+       Fernbedienung bis zum System-Timeout (~80 s) von der WebView fern
+       (Befund am OLED83C67LA: Seite lebendig, echte Tasten kamen erst bei
+       Tastendruck-Zeit +83 s an; aeltere Firmware/Chrome 79 wartet gar nicht
+       auf den Handshake). */
+    try { if (window.PalmSystem && typeof PalmSystem.stageReady === "function") PalmSystem.stageReady(); } catch (e) {}
     uiSkalierungAnwenden();   /* v1.5.85: Root-Zoom vor dem ersten Paint */
     /* Identität EINMAL asynchron ermitteln (Plattform-APIs) — der komplette
      * App-Start (startFlow und damit alle Views) hängt daran, damit Pairing-

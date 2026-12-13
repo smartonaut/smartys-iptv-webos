@@ -1,6 +1,49 @@
 # Changelog — Smartys Player (webOS)
 
 
+## 1.5.96 (13.12.2026) — 56-Sekunden-Startblockade: die wirkliche Ursache
+
+- **Root Cause (am OLED83C67LA, webOS 26, per A/B-Messung bewiesen):** Die in
+  appinfo.json registrierten Zusatz-Felder (`requiredPermissions` u. a.)
+  führten bei webOS 26 dazu, dass der System-Splash ~56,5 s über der App lag
+  und alle Fernbedienungs-Tasten schluckte. Die App selbst war ab Sekunde 3
+  fertig und untätig — gemessen per CDP (readyState complete, 0 pending).
+- **Wichtige Messlehre:** webOS liest appinfo.json beim INSTALLIEREN in die
+  App-Registrierung ein. Nachträgliche Edits auf dem TV ändern das
+  Startverhalten NICHT. A/B-Vergleich mit identischem Launch-API
+  (SSAP system.launcher/launch): Hello-World 1,5 s, altes Paket 56,5 s,
+  neues Paket mit bereinigter appinfo 1,5 s.
+- **Fix:** appinfo.json auf das Kern-Minimum reduziert (id, version, vendor,
+  type, main, title, icon, largeIcon). Kein `resolution`, keine
+  `requiredPermissions`, kein `splashBackground` (Datei fehlte ohnehin).
+- 1.5.93/1.5.94 (resolution-/stageReady-Änderungen) waren Irrwege — die
+  Einträge dort sind historisch zu lesen.
+
+
+## 1.5.93 (13.12.2026) — 60-Sekunden-Startblockade endgültig beseitigt
+
+- **Ursache per Systemlog bewiesen:** `appinfo.json`-Flag `resolution` löste auf
+  webOS 26 beim Start ein System-Splash-Fenster (`com.webos.app.splash`) aus,
+  das ~56 s über der App lag und alle Fernbedienungs-Tasten schluckte (App
+  lief derweil normal; Tasten kamen erst nach dem Splash-Timeout an).
+  Homebrew Channel (ohne `resolution`) startete am selben TV sofort.
+- **Fix:** `resolution` entfernt. Die 4K-Fläche (3840×2160, DPR 1) bleibt auch
+  ohne das Flag identisch — gemessen am OLED83C67LA. Der stageReady()-Handshake
+  aus 1.5.92 bleibt als zusätzliche Absicherung drin.
+
+
+## 1.5.92 (13.12.2026) — Fernbedienung nach Start sofort scharf (webOS 26)
+
+- **stageReady()-Handshake ergänzt.** Ursache der 60–80 s toten Fernbedienung
+  nach dem App-Start am OLED83C67LA (webOS 11.2.0 / Chrome 132) gemessen:
+  Die WebView lief sofort (Seiten-Debug erreichbar, JS-Herzschlag aktiv),
+  echte Tasten kamen aber erst nach ~83 s an — bis dahin hielt webOS 26 die
+  Eingabe wegen des fehlenden Start-Handshakes fern. Ältere Firmware
+  (Chrome 79, z. B. 1080p-OLED) fragt den Handshake nicht ab — daher trat es
+  dort nie auf. Jetzt: `PalmSystem.stageReady()` direkt in init() und noch
+  einmal in afterUnlock() (mehrfach = No-Op).
+
+
 ## 1.5.91 (12.12.2026) — EPG-Cache: Sofort-EPG bei jedem Start
 
 - **EPG wird jetzt im IndexedDB gespeichert** (Kanal-Raster-Fenster).
