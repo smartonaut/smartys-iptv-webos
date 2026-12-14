@@ -6,7 +6,7 @@ Voraussetzungen
 - LG TV mit webOS (TV ist ~1 Jahr alt → webOS 24/25; die App nutzt
   abwärtskompatible APIs, läuft also auch auf älteren webOS-Versionen)
 - Der TV und dieser Rechner müssen im selben Netz hängen
-- Die App-Datei: **com.smartys.iptv_1.5.17_all.ipk**
+- Die App-Datei: **com.smartys.tech_1.6.01_all.ipk**
   liegt unter ~/Projekte/Smartys Player/webOS/ (mit ./build_ipk.sh neu baubar)
   oder als Download: https://github.com/smartonaut/smartys-iptv-webos/releases/latest
 
@@ -68,14 +68,14 @@ Passcode abholen — es wird nach dem 6-stelligen Code vom TV gefragt:
 
 Danach die App installieren:
 
-    npx ares-install --device tv com.smartys.iptv_1.5.17_all.ipk
+    npx ares-install --device tv com.smartys.tech_1.6.01_all.ipk
 
 Fertig. Die App erscheint nach ein paar Sekunden auf dem Home-Bildschirm
 unter dem Namen "Smartys M3U Player".
 
 App später starten:
 
-    npx ares-launch --device tv com.smartys.iptv
+    npx ares-launch --device tv com.smartys.tech
 
 WEG B — webOS Dev Manager (Handy, kein Rechner nötig)
 -----------------------------------------------------
@@ -150,9 +150,9 @@ v1.2.0 — Parität mit Android v0.8.31 und Desktop 2.0.0
 ### Paket selbst bauen
     cd ~/Projekte/Smartys Player/webOS
     ./build_ipk.sh
-Erzeugt com.smartys.iptv_<version>_all.ipk ohne ares-cli (ar-Archiv mit
+Erzeugt com.smartys.tech_<version>_all.ipk ohne ares-cli (ar-Archiv mit
 debian-binary, control.tar.gz, data.tar.gz). Prüfen:
-    ar t com.smartys.iptv_1.5.0_all.ipk          # genau drei Einträge
+    ar t com.smartys.tech_1.6.01_all.ipk          # genau drei Einträge
     tar tzf data.tar.gz | head                  # muss mit usr/ beginnen
 
 

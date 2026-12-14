@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.5.96";
+var APP_VERSION = "1.6.01";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -720,6 +720,7 @@ function show(id) {
     state.currentView = id;
     /* Vorschaufenster haengt an der Live-Ansicht - ausserhalb schliessen */
     if (id !== "view-home") pvStop();
+    if (id !== "view-home" && typeof movieRowPreviewStop === "function") movieRowPreviewStop();
     /* Hintergrund-Bereinigung kann Listen geleert haben - beim Anzeigen
        der Hauptansicht zuerst dafuer sorgen, dass alles wieder steht. */
     if (id === "view-home") {
@@ -1195,15 +1196,9 @@ function renderCatMenuMode() {
         var r = function (c) {
             var row = document.createElement("div");
             row.className = "menu-row";
-            var modi = ["num", "name", "manual"];
-            var modusLabel = { num: "Nummer", name: "A–Z", manual: "Manuell" };
-            row.appendChild(menuButton(" → Sortierung: " + modusLabel[prefs.sortMode()], "mini", function () {
-                var i = modi.indexOf(prefs.sortMode());
-                prefs.setSortMode(modi[(i + 1) % modi.length]);
-                menuRefresh();
-                renderCatMenuMode();
-            }));
-            body.appendChild(row);
+            /* 1.5.99: Sortierung nur noch in den Einstellungen
+               („Gruppen sortieren & ausblenden"). Das Kategorie-Menue
+               in der normalen Ansicht bietet sie nicht mehr an. */
             var vis = prefs.applyTo(cats).filter(function (c2) { return c2.category_id === cat.category_id; });
             var first = vis.length === 0 || vis[0].category_id === cat.category_id;
             var last = vis.length > 0 && vis[vis.length - 1].category_id === cat.category_id;
@@ -2760,6 +2755,28 @@ function renderPairQr() {
     }
 }
 
+function renderPanelLogin() {
+    var idEl = document.getElementById("panel-player-id");
+    var pwEl = document.getElementById("panel-pairing-pw");
+    if (idEl) idEl.textContent = state.playerId || "—";
+    if (pwEl) pwEl.textContent = state.pairingPw || "—";
+    var st = document.getElementById("panel-login-status");
+    if (st) {
+        var hatLine = !!(state.providers && state.providers.length);
+        st.textContent = hatLine ? "Line verbunden" : "nicht verbunden";
+        st.style.color = hatLine ? "#6FCF9F" : "#8FA3C8";
+    }
+    var box = document.getElementById("panel-login-qr");
+    if (!box) return;
+    renderPairQr();
+    var src = document.getElementById("pair-qr");
+    if (src && src.innerHTML) {
+        box.innerHTML = src.innerHTML;
+    } else {
+        box.innerHTML = '<div style="color:#0B0E14;font-size:14px;padding:8px">QR nicht verfügbar</div>';
+    }
+}
+
 function afterUnlock() {
     /* 1.5.92: zweiter Handshake-Stups, sobald die UI wirklich steht —
        abgesichert, mehrfache Aufrufe sind auf webOS ein No-Op. */
@@ -3535,7 +3552,7 @@ function renderLiveCategories() {
             fokusErstenSender();
             if (state.demo) loadDemoEpg();
         };
-        d.ondblclick = function (ev) { ev.stopPropagation(); openCatMenu("live", c, 0); };
+        /* 1.5.99: kein Doppelklick-Menue mehr in der normalen Ansicht. */
         d.tabIndex = 0;
         el.appendChild(d);
     });
@@ -3865,13 +3882,203 @@ function renderGridVirt(el, daten, scope, itemHtml) {
     }
 }
 
-/* 2D-Navigation im Gitter ueber den Daten-Index. Links/rechts in der
-   Reihe, hoch/runter um eine Spaltenzahl. Am linken Rand geht es in die
-   Kategorie-Spalte, am oberen Rand ins Suchfeld - wie bei den Sendern. */
+/* =====================================================================
+ *  v1.5.97: Filmansicht — Coverwand ODER Vorschau Style
+ *
+ *  Coverwand  = bisheriges Raster (2:3-Cover, keine Vorschau)
+ *  Vorschau   = EINE Reihe; nur das fokussierte Cover waechst auf 16:9
+ *               und startet nach 1,2 s eine stumme Vorschau. Das vorher
+ *               fokussierte Cover faellt automatisch auf 2:3 zurueck.
+ * ===================================================================== */
+
+function filmansichtPreview() {
+    return lsGet("filmansicht", "vorschau") === "vorschau";
+}
+
+var movieRowPreview = { timer: null, video: null, gi: -1 };
+
+function movieRowPreviewStop() {
+    if (movieRowPreview.timer) {
+        clearTimeout(movieRowPreview.timer);
+        movieRowPreview.timer = null;
+    }
+    if (movieRowPreview.video) {
+        try { movieRowPreview.video.pause(); } catch (e) {}
+        try { movieRowPreview.video.removeAttribute("src"); movieRowPreview.video.load(); } catch (e) {}
+        try { if (movieRowPreview.video.parentNode) movieRowPreview.video.parentNode.removeChild(movieRowPreview.video); } catch (e) {}
+        movieRowPreview.video = null;
+    }
+    movieRowPreview.gi = -1;
+}
+
+function movieRowBeschreibung(node, m) {
+    var desc = node.querySelector(".mri-desc");
+    if (!desc) return;
+    var id = String(m.stream_id);
+    var cache = state.moviePlotCache || (state.moviePlotCache = {});
+    function setzen(txt) {
+        cache[id] = txt || "";
+        if (document.activeElement === node && node.classList.contains("expanded") && desc) {
+            desc.textContent = txt || "Keine Beschreibung verfügbar.";
+        }
+    }
+    if (cache[id] !== undefined) { setzen(cache[id]); return; }
+    if (m.plot && String(m.plot).trim()) { setzen(String(m.plot)); return; }
+    desc.textContent = "Beschreibung wird geladen…";
+    xtream(primaryProvider(), "get_vod_info", { stream_id: m.stream_id }).then(function (antw) {
+        var info = antw && antw.info ? antw.info : (antw && antw.movie_data ? antw.movie_data : null);
+        var txt = info && (info.movie_plot || info.plot || info.description || info.overview);
+        setzen(txt ? String(txt) : "");
+    }).catch(function () { setzen(""); });
+}
+
+function movieRowPreviewStart(node, m, gi) {
+    movieRowPreviewStop();
+    movieRowPreview.gi = gi;
+    movieRowPreview.timer = setTimeout(function () {
+        movieRowPreview.timer = null;
+        if (document.activeElement !== node || state.currentView !== "view-home" ||
+            state.tab !== "movies" || !node.classList.contains("expanded")) return;
+        var media = node.querySelector(".mri-media");
+        if (!media) return;
+        var url = movieUrl(m.stream_id, m.container_extension || "mp4");
+        if (!url) return;
+        var v = document.createElement("video");
+        v.className = "mri-video";
+        v.muted = false;
+        v.volume = 1;
+        v.autoplay = true;
+        v.setAttribute("playsinline", "");
+        v.setAttribute("webkit-playsinline", "");
+        v.src = url;
+        v.onloadedmetadata = function () {
+            try {
+                if (isFinite(v.duration) && v.duration > 620) v.currentTime = 600;
+            } catch (e) {}
+        };
+        v.onerror = function () { try { v.classList.add("hidden"); } catch (e) {} };
+        media.appendChild(v);
+        movieRowPreview.video = v;
+        var p = v.play();
+        if (p && p.catch) p.catch(function () {});
+    }, 1200);
+}
+
+function movieRowFocus(node, m, gi) {
+    var el = node.parentNode ? node.parentNode.parentNode : null;
+    var alt = el ? el.querySelectorAll(".movie-row-item.expanded") : [];
+    for (var i = 0; i < alt.length; i++) {
+        if (alt[i] !== node) alt[i].classList.remove("expanded");
+    }
+    node.classList.add("expanded");
+    movieRowBeschreibung(node, m);
+    movieRowPreviewStart(node, m, gi);
+}
+
+function movieRowPlay(m) {
+    movieRowPreviewStop();
+    var pos = state.resume["vod:movie:" + m.stream_id] || 0;
+    playVod(movieUrl(m.stream_id, m.container_extension || "mp4"), m.name,
+        "vod:movie:" + m.stream_id, pos > 30000 ? pos : 0);
+}
+
+function movieRowItemHtml(m, gi) {
+    var poster = m.stream_icon || m.direct_source || "";
+    var rating = m.rating_5based && +m.rating_5based > 0 ? '★ ' + (+m.rating_5based).toFixed(1) : "";
+    var titel = cleanDisplayTitle(m.name || "");
+    return '<div class="grid-item movie-row-item" tabindex="0" data-gi="' + gi + '">' +
+        '<div class="mri-media">' +
+            (poster ? '<img src="' + esc(poster) + '" loading="lazy" decoding="async" data-retry="0" onerror="plakatFehlgeschlagen(this)">' : '<div class="poster-empty">🎬</div>') +
+            (rating ? '<span class="rating">' + rating + '</span>' : '') +
+        '</div>' +
+        '<div class="mri-title">' + esc(titel) + '</div>' +
+        '<div class="mri-info">' +
+            '<div class="mri-name">' + esc(titel) + '</div>' +
+            '<div class="mri-desc">Beschreibung wird geladen…</div>' +
+            '<div class="mri-hint">▶  OK = Film starten</div>' +
+        '</div>' +
+    '</div>';
+}
+
+var MOVIE_ROW_WIN = 40;
+
+function renderMovieRow(el, daten) {
+    movieRowPreviewStop();
+    var maxStart = Math.max(0, daten.length - MOVIE_ROW_WIN);
+    var start = Math.max(0, Math.min(state.movieRowStart || 0, maxStart));
+    state.movieRowStart = start;
+    el.className = "grid preview-row";
+    var stueck = [];
+    var bis = Math.min(daten.length, start + MOVIE_ROW_WIN);
+    for (var i = start; i < bis; i++) stueck.push(movieRowItemHtml(daten[i], i));
+    el.innerHTML = '<div class="movie-row-track">' + stueck.join("") + '</div>';
+    var items = el.querySelectorAll(".movie-row-item");
+    for (var k = 0; k < items.length; k++) {
+        (function (node) {
+            var gi = parseInt(node.getAttribute("data-gi"), 10);
+            var m = daten[gi];
+            if (!m) return;
+            node.addEventListener("focus", function () { movieRowFocus(node, m, gi); });
+            node.addEventListener("blur", function () {
+                /* Nicht sofort stoppen: beim Fokuswechsel laeuft der Stop
+                   ueber den neuen Fokus. Nur wenn der Fokus die Reihe
+                   komplett verlaesst, wird das Video freigegeben. */
+                setTimeout(function () {
+                    if (!el.contains(document.activeElement)) movieRowPreviewStop();
+                }, 120);
+            });
+            node.addEventListener("click", function (ev) {
+                ev.preventDefault();
+                if (node.classList.contains("expanded")) movieRowPlay(m);
+                else openMovieDetail(m);
+            });
+        })(items[k]);
+    }
+}
+
+function navMovieRow(el, daten, delta, vertikal) {
+    var a = document.activeElement;
+    var gi = a && a.getAttribute && el.contains(a) ? parseInt(a.getAttribute("data-gi") || "-1", 10) : -1;
+    if (isNaN(gi) || gi < 0) {
+        var erst = el.querySelector(".movie-row-item");
+        if (erst) fokusSetzen(erst);
+        return true;
+    }
+    if (vertikal) {
+        if (delta < 0) {
+            var sn = fokusListe("search");
+            if (sn.length) fokusSetzen(sn[0]);
+        }
+        return true;
+    }
+    if (delta < 0 && gi === 0) {
+        var cl = fokusListe("vcats");
+        if (cl.length) fokusSetzen(cl[0]);
+        return true;
+    }
+    var ziel = gi + delta;
+    if (ziel < 0 || ziel >= daten.length) return true;
+    var start = state.movieRowStart || 0;
+    if (ziel < start || ziel >= start + MOVIE_ROW_WIN) {
+        state.movieRowStart = Math.max(0, Math.min(ziel - 10, Math.max(0, daten.length - MOVIE_ROW_WIN)));
+        renderMovieRow(el, daten);
+    }
+    var w = el.querySelector('.movie-row-item[data-gi="' + ziel + '"]');
+    if (w) {
+        fokusSetzen(w);
+        try { w.scrollIntoView({ block: "nearest", inline: "center" }); } catch (e) {}
+    }
+    return true;
+}
+
+
 function navGrid(scope, delta, vertikal) {
     var el = document.getElementById(scope === "movies" ? "movies-grid" : "series-grid");
     var daten = scope === "movies" ? state.visibleMovies : state.visibleSeries;
     if (!daten || !daten.length) return false;
+    if (scope === "movies" && el && el.classList.contains("preview-row")) {
+        return navMovieRow(el, daten, delta, vertikal);
+    }
     var meta = state.gridMeta[scope] || gridGeom(el, daten.length);
     var a = document.activeElement;
     var gi = a && a.getAttribute ? parseInt(a.getAttribute("data-gi") || "-1", 10) : -1;
@@ -3936,7 +4143,7 @@ function renderMovies() {
         d.setAttribute("data-mcat-id", c.category_id);
         d.textContent = mprefs.labelOf(c);
         d.onclick = function () { if (window.__lpFlag) return; state.selectedMovieCat = c.category_id; renderMovies(); katFokus(c.category_id); };
-        d.ondblclick = function (ev) { ev.stopPropagation(); openCatMenu("movies", c, 0); };
+        /* 1.5.99: kein Doppelklick-Menue mehr in der normalen Ansicht. */
         cats.appendChild(d);
     });
     catHinweisZeile(cats);
@@ -3950,13 +4157,21 @@ function renderMovies() {
     state.visibleMovies = shown;
 
     document.getElementById("movies-count").textContent = shown.length + " Filme";
-    renderGridVirt(document.getElementById("movies-grid"), shown, "movies", function (m) {
-        var poster = m.stream_icon || m.direct_source || "";
-        var rating = m.rating_5based && +m.rating_5based > 0 ? '★ ' + (+m.rating_5based).toFixed(1) : "";
-        return '<div class="poster">' + (poster ? '<img src="' + esc(poster) + '" loading="lazy" decoding="async" data-retry="0" onerror="plakatFehlgeschlagen(this)">' : '<div class="poster-empty">🎬</div>') +
-            (rating ? '<span class="rating">' + rating + '</span>' : '') + '</div>' +
-            '<div class="grid-title">' + esc(m.name) + '</div>';
-    });
+    var mGrid = document.getElementById("movies-grid");
+    movieRowPreviewStop();
+    state.movieRowStart = 0;
+    if (filmansichtPreview()) {
+        renderMovieRow(mGrid, shown);
+    } else {
+        mGrid.className = "grid";
+        renderGridVirt(mGrid, shown, "movies", function (m) {
+            var poster = m.stream_icon || m.direct_source || "";
+            var rating = m.rating_5based && +m.rating_5based > 0 ? '★ ' + (+m.rating_5based).toFixed(1) : "";
+            return '<div class="poster">' + (poster ? '<img src="' + esc(poster) + '" loading="lazy" decoding="async" data-retry="0" onerror="plakatFehlgeschlagen(this)">' : '<div class="poster-empty">🎬</div>') +
+                (rating ? '<span class="rating">' + rating + '</span>' : '') + '</div>' +
+                '<div class="grid-title">' + esc(cleanDisplayTitle(m.name)) + '</div>';
+        });
+    }
 }
 
 function renderSeries() {
@@ -3982,7 +4197,7 @@ function renderSeries() {
         d.setAttribute("data-scat-id", c.category_id);
         d.textContent = sprefs.labelOf(c);
         d.onclick = function () { if (window.__lpFlag) return; state.selectedSeriesCat = c.category_id; renderSeries(); katFokus(c.category_id); };
-        d.ondblclick = function (ev) { ev.stopPropagation(); openCatMenu("series", c, 0); };
+        /* 1.5.99: kein Doppelklick-Menue mehr in der normalen Ansicht. */
         cats.appendChild(d);
     });
     catHinweisZeile(cats);
@@ -5509,6 +5724,7 @@ function activateTab(tab) {
         document.getElementById("pane-" + p).classList.toggle("hidden", p !== tab);
     });
     pvStop();
+    if (typeof movieRowPreviewStop === "function") movieRowPreviewStop();
     state.tab = tab;
     if (tab === "cam") renderCamGrid();
     if (typeof tabsAnpassen === "function") setTimeout(tabsAnpassen, 0);
@@ -5589,24 +5805,45 @@ function qrwebHinweis(txt) {
     if (pm) pm.textContent = txt || "";
 }
 
-/* LAN-Adresse des TVs über die luna-Connection-API. */
+/* LAN-Adresse des TVs über die luna-Connection-API.
+   WICHTIG: webOSTV.js ist in diesem Paket NICHT geladen; deshalb lief
+   die bisherige Abfrage immer ins Leere („Keine Netzwerkadresse“).
+   Fallback ist der native PalmServiceBridge, den webOS immer bereitstellt. */
 function qrwebIp(cb) {
     if (state.qrIp) { cb(state.qrIp); return; }
     var fertig = false;
     function ja(ip) { if (fertig) return; fertig = true; if (ip) state.qrIp = ip; cb(ip || ""); }
+    function ausJson(txt) {
+        try {
+            var r = JSON.parse(txt || "{}");
+            var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
+            ja(w.ipAddress || f.ipAddress || "");
+        } catch (e) { ja(""); }
+    }
+    var timer = setTimeout(function () { ja(""); }, 4500);
+    function fertigJa(ip) { clearTimeout(timer); ja(ip); }
     try {
-        var req = (window.webOS && window.webOS.service && window.webOS.service.request) || null;
-        if (!req) { ja(""); return; }
-        req("luna://com.webos.service.connectionmanager", {
-            method: "getStatus", parameters: {}, timeout: 4000,
-            onSuccess: function (r) {
-                var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
-                ja(w.ipAddress || f.ipAddress || "");
-            },
-            onFailure: function () { ja(""); },
-            onComplete: function () {}
-        });
-    } catch (e) { ja(""); }
+        if (window.webOS && window.webOS.service &&
+            typeof window.webOS.service.request === "function") {
+            window.webOS.service.request("luna://com.webos.service.connectionmanager", {
+                method: "getStatus", parameters: {}, timeout: 4000,
+                onSuccess: function (r) {
+                    var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
+                    fertigJa(w.ipAddress || f.ipAddress || "");
+                },
+                onFailure: function () { fertigJa(""); },
+                onComplete: function () {}
+            });
+            return;
+        }
+        if (typeof window.PalmServiceBridge === "function") {
+            var bridge = new window.PalmServiceBridge();
+            bridge.onservicecallback = function (msg) { ausJson(msg); };
+            bridge.call("luna://com.webos.service.connectionmanager/getStatus", "{}");
+            return;
+        }
+        fertigJa("");
+    } catch (e) { fertigJa(""); }
 }
 
 /* QR als HTML-Tabelle — genau der Weg, den auch die Kopplungsseite nutzt. */
@@ -5771,6 +6008,17 @@ function renderSettings() {
         pvEl.textContent = vorschauEin() ? "Ein" : "Aus";
         pvEl.style.color = vorschauEin() ? "#6FCF9F" : "#8FA3C8";
     }
+    var mvEl = document.getElementById("mv-status");
+    if (mvEl) {
+        mvEl.textContent = filmansichtPreview() ? "Vorschau Style" : "Coverwand";
+        mvEl.style.color = "#FFC94D";
+    }
+    var plEl = document.getElementById("panel-login-status");
+    if (plEl) {
+        plEl.textContent = (state.providers && state.providers.length) ? "verbunden" : "nicht verbunden";
+        plEl.style.color = (state.providers && state.providers.length) ? "#6FCF9F" : "#8FA3C8";
+    }
+    if (typeof renderPanelLogin === "function") renderPanelLogin();
     var nuEl = document.getElementById("num-status");
     if (nuEl) {
         nuEl.textContent = nummernEin() ? "Ein" : "Aus";
@@ -6308,6 +6556,33 @@ function init() {
         lsSet("vorschau", vorschauEin() ? "aus" : "ein");
         if (!vorschauEin()) pvStop();
         renderSettings();
+    };
+    var __mvB = document.getElementById("btn-movieview");
+    if (__mvB) __mvB.onclick = function () {
+        lsSet("filmansicht", filmansichtPreview() ? "coverwand" : "vorschau");
+        movieRowPreviewStop();
+        if (state.tab === "movies") renderMovies();
+        renderSettings();
+    };
+    var __plB = document.getElementById("btn-panel-login");
+    if (__plB) __plB.onclick = function () {
+        var p = document.getElementById("panel-login-panel");
+        if (!p) return;
+        p.classList.toggle("hidden");
+        if (!p.classList.contains("hidden")) renderPanelLogin();
+    };
+    var __plC = document.getElementById("btn-panel-close");
+    if (__plC) __plC.onclick = function () {
+        var p = document.getElementById("panel-login-panel");
+        if (p) p.classList.add("hidden");
+        var b = document.getElementById("btn-panel-login");
+        if (b) fokusSetzen(b);
+    };
+    var __plR = document.getElementById("btn-panel-reload");
+    if (__plR) __plR.onclick = function () {
+        var msg = document.getElementById("panel-login-msg");
+        if (msg) { msg.textContent = "Line wird neu geladen…"; msg.className = "msg"; }
+        doPair();
     };
     document.getElementById("btn-nums").onclick = function () {
         lsSet(profileScope("zeige_nums"), nummernEin() ? "aus" : "ein");
@@ -7121,7 +7396,8 @@ function init() {
            aus Einstellungen bzw. Zeiger-Langpress. */
         if (el.closest && el.closest("#menu-body")) { el.click(); return; }
         if (el.classList.contains("cat")) {
-            if (e.repeat) { katMenueVonEl(el); return; }
+            /* 1.5.99: kein Menue mehr per gehaltenem OK in der normalen
+               Ansicht — nur noch ueber Einstellungen/MENU. */
             e.preventDefault();
             e.stopPropagation();
             el.click();
@@ -7132,32 +7408,11 @@ function init() {
             el.click();
         }
     });
-    /* Pointer-Variante: Zeiger 550 ms auf einer Gruppe halten = Menue;
-       der dann folgende Klick wird unterdrueckt (__lpFlag). */
-    document.addEventListener("pointerdown", function (ev) {
-        if (state.currentView !== "view-home") return;
-        var c = ev.target && ev.target.closest ? ev.target.closest(".cat") : null;
-        if (!c) return;
-        window.__lpKat = c;
-        window.__lpTimer = setTimeout(function () {
-            window.__lpFlag = true;
-            katMenueVonEl(window.__lpKat);
-            setTimeout(function () { window.__lpFlag = false; }, 400);
-        }, 550);
-    }, true);
-    function lpAbbrechen() {
-        clearTimeout(window.__lpTimer);
-        /* Nach einem Longpress den folgenden Klick abfangen: das Flag
-           bleibt bis kurz nach dem pointerup-Click stehen. */
-        if (window.__lpFlag) {
-            setTimeout(function () { window.__lpFlag = false; }, 350);
-        }
-    }
-    document.addEventListener("pointerup", lpAbbrechen, true);
-    document.addEventListener("pointercancel", lpAbbrechen, true);
-    document.addEventListener("pointermove", function (ev) {
-        if (ev.movementX || ev.movementY) lpAbbrechen();
-    }, true);
+    /* 1.5.99: Der Zeiger-Langdruck auf einer Gruppe ist ENTFERNT.
+       Auf dem LG loeste die Maus-/Zeigerfunktion der Fernbedienung beim
+       Halten staendig das Kategorie-Menue (mit Sortierung) aus, obwohl
+       Sortieren nur in den Einstellungen erlaubt ist. Kategorie-Verwaltung
+       gibt es weiterhin bewusst ueber MENU bzw. die Einstellungen. */
 
     /* Gruppen-Untermenue von einem Kategorie-Element aus oeffnen
        (live: data-cat-id in #live-categories; filme/serien: data-mcat-id /

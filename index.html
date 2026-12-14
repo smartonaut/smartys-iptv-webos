@@ -239,6 +239,38 @@
                         <button id="btn-pv" class="btn-ghost">Umschalten</button>
                     </div>
                     <div class="settings-row">
+                        <span>Filmansicht</span>
+                        <span id="mv-status" class="settings-val"></span>
+                        <button id="btn-movieview" class="btn-ghost">Umschalten</button>
+                    </div>
+                    <div class="settings-row">
+                        <span>Panel-Zugang (Line ändern)</span>
+                        <span id="panel-login-status" class="settings-val"></span>
+                    </div>
+                    <div id="panel-login-panel" style="padding:10px 0 18px">
+                        <div class="settings-row">
+                            <span>Player-ID (MAC)</span>
+                            <span id="panel-player-id" class="settings-val" style="font-family:ui-monospace,monospace;color:#FFC94D"></span>
+                        </div>
+                        <div class="settings-row">
+                            <span>Passwort</span>
+                            <span id="panel-pairing-pw" class="settings-val" style="font-family:ui-monospace,monospace;color:#FFC94D"></span>
+                        </div>
+                        <div style="display:flex;gap:24px;align-items:center;margin-top:10px">
+                            <div id="panel-login-qr" style="background:#fff;padding:10px;border-radius:12px;min-width:120px;min-height:120px"></div>
+                            <div style="color:#8FA3C8;font-size:16px;line-height:1.5">
+                                QR mit dem Handy scannen oder<br>
+                                <b style="color:#E8EEFC">panel.smartys.tech</b> öffnen und mit<br>
+                                Player-ID + Passwort anmelden.<br>
+                                Danach hier <b style="color:#E8EEFC">„Line neu laden“</b>.
+                            </div>
+                        </div>
+                        <div style="display:flex;gap:10px;margin-top:12px">
+                            <button id="btn-panel-reload" class="btn-primary small">Line neu laden</button>
+                        </div>
+                        <div id="panel-login-msg" class="msg"></div>
+                    </div>
+                    <div class="settings-row">
                         <span>Programmnummern in der Senderliste</span>
                         <span id="num-status" class="settings-val"></span>
                         <button id="btn-nums" class="btn-ghost">Umschalten</button>

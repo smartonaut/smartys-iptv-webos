@@ -301,6 +301,79 @@ html, body {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
 }
 
+/* ---------- v1.5.97: Vorschau Style (eine Reihe, 16:9 beim Fokus) ---------- */
+.preview-row {
+    display: block;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 16px 24px;
+    position: relative;
+}
+.preview-row::-webkit-scrollbar { height: 0; }
+.movie-row-track {
+    display: flex;
+    align-items: flex-start;
+    gap: 1.2vw;
+    min-height: 100%;
+    padding-bottom: 1vw;
+}
+.movie-row-item {
+    flex: 0 0 11.5vw;
+    width: 11.5vw;
+    transition: width .25s ease, flex-basis .25s ease;
+    cursor: pointer;
+}
+.movie-row-item.expanded {
+    flex-basis: 42vw;
+    width: 42vw;
+}
+.preview-row .grid-item:focus { outline: none; }
+.mri-media {
+    position: relative;
+    width: 100%;
+    height: 0;
+    padding-bottom: 150%;
+    background: #141A2A;
+    border-radius: 8px;
+    overflow: hidden;
+    transition: padding-bottom .25s ease;
+}
+.movie-row-item.expanded .mri-media {
+    padding-bottom: 56.25%;
+    background: #000;
+}
+.mri-media img {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    object-fit: cover;
+}
+.mri-video {
+    position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+    object-fit: cover; background: #000; z-index: 1;
+}
+.movie-row-item.expanded .rating { display: none; }
+.mri-title {
+    color: #B8C4DE; font-size: 1vw; font-weight: bold;
+    margin-top: 6px; padding: 2px 4px;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.movie-row-item.expanded .mri-title { display: none; }
+.mri-info { display: none; padding: 1vw 0.2vw 0; }
+.movie-row-item.expanded .mri-info { display: block; }
+.mri-name {
+    color: #FFC94D; font-size: 1.45vw; font-weight: bold;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mri-desc {
+    color: #B8C4DE; font-size: 1.05vw; line-height: 1.45;
+    margin-top: 0.45vw; max-height: 17vh; overflow: hidden;
+}
+.mri-hint {
+    color: #6B7A99; font-size: 0.95vw; font-weight: 600;
+    margin-top: 0.55vw;
+}
+
+
 /* ---------- Detailseiten ---------- */
 .detail { width: 100%; height: 100%; overflow-y: auto; position: relative; background: #0B0E14; }
 /* 1.5.9: Hero-Ansicht — Bild voll im Hintergrund, Verlauf, Info-Panel unten */
