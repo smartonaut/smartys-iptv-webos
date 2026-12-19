@@ -91,7 +91,7 @@
         <!-- ===================== HAUPT-NAVIGATION (Tabs) ===================== -->
         <section id="view-home" class="view hidden">
             <div class="topbar">
-                <div class="topbar-brand"><img src="img/logo.png" class="topbar-logo" alt=""><span class="topbar-title">Smartys Player</span></div>
+                <div class="topbar-brand"><span class="topbar-title">Smartys Player</span></div>
                 <div class="tabs" id="main-tabs">
                     <button class="tab active" data-tab="live" data-i18n="nav.live">Live-TV</button>
                     <button class="tab" data-tab="movies" data-i18n="nav.movies">Filme</button>
@@ -101,6 +101,7 @@
                     <button class="tab" data-tab="downloads" data-i18n="nav.downloads">Downloads</button>
                 </div>
                 <div class="topbar-right">
+                    <img src="img/logo.png" class="topbar-logo" alt="Smartys">
                     <button id="btn-profile" class="btn-ghost">Profil</button>
                     <button id="btn-settings" class="btn-ghost">⚙</button>
                 </div>
@@ -457,7 +458,7 @@
             <div class="trailer-wrap">
                 <div class="trailer-top">
                     <button id="btn-trailer-back" class="btn-ghost">← Zurück</button>
-                    <div class="trailer-hint">Bild bleibt dunkel? Zurück drücken — QR-Code zum Handy!</div>
+                    <div id="trailer-hint" class="trailer-hint">Bild bleibt dunkel? Zurück drücken — QR-Code zum Handy!</div>
                 </div>
                 <iframe id="trailer-frame" class="trailer-frame" allowfullscreen></iframe>
                 <div id="trailer-qr" class="trailer-qr hidden"></div>
@@ -502,5 +503,27 @@
     <script src="js/i18n.js"></script>
     <script src="js/i18n.keys.js"></script>
     <script src="js/app.js"></script>
+    <script>
+    /* 1.5.97 (P2-19): Flex-'gap' existiert erst ab Chrome 84 — webOS 6.x
+       bringt Chrome 79 (C1/2021). Ohne Kennzeichnung fallen alle Flex-
+       Abstaende weg; css/style.css enthaelt deshalb Margin-Fallbacks,
+       die nur mit dieser Klasse greifen (grid-gap kann Chrome 79,
+       Raster sind nicht betroffen). */
+    (function () {
+        try {
+            var d = document.createElement("div");
+            d.style.cssText = "display:flex;gap:4px;position:absolute;visibility:hidden;left:-9999px;top:0";
+            var a = document.createElement("div"); a.style.width = "10px";
+            var b = document.createElement("div"); b.style.width = "10px";
+            d.appendChild(a); d.appendChild(b);
+            document.body.appendChild(d);
+            var funktioniert = (b.getBoundingClientRect().left - a.getBoundingClientRect().right) === 4;
+            document.body.removeChild(d);
+            if (!funktioniert) document.documentElement.className += " no-flexgap";
+        } catch (e) {
+            document.documentElement.className += " no-flexgap";   /* im Zweifel lieber Margins */
+        }
+    })();
+    </script>
 </body>
 </html>

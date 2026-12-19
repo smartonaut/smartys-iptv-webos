@@ -1,6 +1,49 @@
 # Changelog — Smartys Player (webOS)
 
 
+## 1.6.6 (17.12.2026) — Logo oben rechts
+
+- Das Smartys-Logo steht jetzt oben rechts in der Kopfzeile (vor Profil und
+  Einstellungen), nicht mehr links neben dem Titel. Damit beginnt der Titel
+  wieder am linken Rand und die Tabs rutschen nicht mehr.
+- Reine Layout-Aenderung, keine Funktion geaendert.
+
+## 1.6.5 (15.12.2026) — Qwen-Basis mit allen Features
+
+- Basis wieder der als stabil erprobte Qwen-Stand (1.5.96/1.6.04).
+- **Filmansicht „Vorschau Style“** wieder aktiv: eine Reihe, fokussiertes
+  Cover wechselt auf 16:9 und spielt die Vorschau mit Ton. Coverwand bleibt
+  als Umschalter in den Einstellungen erhalten.
+- **Panel-Zugang** wieder sichtbar in den Einstellungen: Player-ID, Passwort,
+  QR-Code und „Line neu laden“.
+- **Programmnummern** und die Sortierung ausschließlich in den Einstellungen
+  bleiben erhalten.
+- Zurück aus einem Stream führt in die zugehörige Liste. Das letzte Zurück auf
+  der obersten Ebene fragt über `platformBack()` erneut, ob die App beendet
+  werden soll.
+- Große Film-/Serienlisten behalten das 60-Sekunden-Timeout, damit sie auf
+  webOS nicht mehr nach 15 Sekunden abbrechen.
+
+## 1.6.03 (15.12.2026) — VOD Timeout auf webOS behoben
+
+- **Filme und Serien laden wieder.** webOS brach die großen
+  `get_vod_streams`-/`get_series`-Antworten nach 15 s ab (FireTV/OkHttp
+  schafft das locker). Timeout für VOD/Serien auf **60 s**, Live-Listen
+  auf 30 s erhöht. Verifiziert: 36.728 Filme und 8.891 Serien geladen.
+- Zurück-Taste und `disableBackHistoryAPI` aus 1.6.02 bleiben aktiv.
+
+## 1.6.02 (15.12.2026) — Zurück-Taste + Leitungs-Timeout
+
+- **Zurück-Taste beendet die App nicht mehr aus der Senderliste.** In
+  Live-/Film-/Serienlisten wird Back abgefangen; im Player führt Back
+  zurück in die passende Liste (Live, Filme oder Serien).
+- `disableBackHistoryAPI` in der appinfo gesetzt, damit webOS die
+  Back-Taste nicht als App-Exit interpretiert.
+- **Hinweis Leitungen:** „Smartys Testline“ liefert Timeouts bei
+  `get_live_streams`/`get_vod_streams`; dadurch schlug der gesamte
+  Ladevorgang fehl. Aktive Leitung auf eine funktionierende Line
+  (z. B. Alex1) stellen.
+
 ## 1.6.01 (14.12.2026) — Panel-Zugang sichtbar + Netzwerkadresse repariert
 
 - **Panel-Zugang steht jetzt ohne Klick direkt in den Einstellungen:**

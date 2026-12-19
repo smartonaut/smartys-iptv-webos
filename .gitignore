@@ -1,6 +1,11 @@
-node_modules/
-*.ipk
-seed.html
-dist/
-*.bak*
+# Geraete-Builds: Seriennummern + Pairing-Passwoerter, NIE ins oeffentliche Repo
 js/geraet.js
+# Build-Ergebnisse
+*.ipk
+*.wgt
+*.apk
+node_modules/
+# Editor-/Arbeitsstaende bleiben lokal
+*.bak
+*.bak*
+*.pre-*

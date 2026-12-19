@@ -1,10 +1,11 @@
 {
     "id": "com.smartys.tech",
-    "version": "1.6.01",
+    "version": "1.6.6",
     "vendor": "Smartys",
     "type": "web",
     "main": "index.html",
     "title": "Smartys Player",
     "icon": "icon.png",
-    "largeIcon": "icon-large.png"
+    "largeIcon": "icon-large.png",
+    "disableBackHistoryAPI": true
 }

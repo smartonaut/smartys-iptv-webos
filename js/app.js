@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.6.01";
+var APP_VERSION = "1.6.6";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -308,6 +308,9 @@ var state = {
     currentView: "pairing",
     hls: null,
     currentPlayback: null,  // {url, title, kind, channelId}
+    nativRaeumen: null,     // raeumt natives Fallback-Setup auf (1.5.97)
+    seekDo: null,           // haengender Seek-Listener, wird beim Aufräumen entfernt (1.5.97)
+    mdToken: "", sdToken: "", // Token der offenen Detailansicht gegen Spaet-Callback (1.5.97)
     osdTimer: null,
 
     /* v1.2.0 */
@@ -333,6 +336,14 @@ var state = {
     camWall: false,             // Kamera-Wand offen? (v1.5.52)
 };
 
+/* 1.5.97 (P3-24): QR-Daten waren Latin-1-kodiert (Default von qr.js) —
+   alles Nicht-ASCII (Umlaute in Texten) wurde falsch kodiert. */
+try {
+    if (typeof qrcode === "function" && qrcode.stringToBytesFuncs && qrcode.stringToBytesFuncs["UTF-8"]) {
+        qrcode.stringToBytes = qrcode.stringToBytesFuncs["UTF-8"];
+    }
+} catch (e) {}
+
 /* =====================================================================
  *  Persistenz (localStorage, pro Profil für Nutzerdaten)
  * ===================================================================== */
@@ -343,6 +354,25 @@ function lsGet(key, def) {
 }
 function lsSet(key, val) {
     try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
+    delete _lsKram[key];   /* 1.5.97: Snapshot verwerfen */
+}
+
+/* 1.5.97 (P2-10): Prefs-Leser in heissen Schleifen (Suchtastendruck,
+   EPG-/Sender-Rendern mit 8.000–21.000 Zeilen) parseten pro Aufruf das
+   komplette localStorage-JSON neu. lsGetCached haelt den Auswert bis sich
+   der Rohwert aendert; lsSet/lsDel entwerten den Eintrag. Die gelieferten
+   Arrays/Objekte sind read-only zu behandeln (Schreibpfade gehen ueber lsSet). */
+var _lsKram = {};
+function lsGetCached(key, def) {
+    var raw;
+    try { raw = localStorage.getItem(key); } catch (e) { return def; }
+    if (raw === null) { delete _lsKram[key]; return def; }
+    var c = _lsKram[key];
+    if (c && c.raw === raw) return c.val;
+    var val;
+    try { val = JSON.parse(raw); } catch (e) { return def; }
+    _lsKram[key] = { raw: raw, val: val };
+    return val;
 }
 
 /* =====================================================================
@@ -364,7 +394,7 @@ function uiSkalierungAnwenden() {
     var el = document.getElementById("zoom-status");
     if (el) el.textContent = Math.round(uiSkalierung() * 100) + "%";
 }
-function lsDel(key) { try { localStorage.removeItem(key); } catch (e) {} }
+function lsDel(key) { try { localStorage.removeItem(key); } catch (e) {} delete _lsKram[key]; }
 
 function profileScope(base) { return base + "__" + state.activeProfile; }
 
@@ -419,8 +449,8 @@ function httpPostForm(url, params) {
     var body = Object.keys(params).map(function (k) { return encodeURIComponent(k) + "=" + encodeURIComponent(params[k]); }).join("&");
     return http("POST", url, { headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: body });
 }
-function httpGetJson(url, headers) {
-    return http("GET", url, { headers: headers }).then(function (xhr) {
+function httpGetJson(url, headers, timeout) {
+    return http("GET", url, { headers: headers, timeout: timeout }).then(function (xhr) {
         if (xhr.status !== 200) throw new Error("HTTP " + xhr.status);
         return JSON.parse(xhr.responseText);
     });
@@ -499,9 +529,35 @@ function fetchProviders() {
                 throw new Error("SEC"); // sentinel: Unlock-View anzeigen
             }
             state.providers = (body.providers || []).filter(function (p) { return p.active; });
+            /* 1.5.97 (P2-14): die per QR-Web uebernommene Playlist-Adresse war
+               bisher gespeicherter Totalschaden — keine Lesestelle. Sie dient
+               jetzt als Ersatzleitung, wenn das Panel nichts liefert. */
+            if (state.providers.length === 0) {
+                var ersatz = xtreamAusUrl(lsGet("m3uurl", ""));
+                if (ersatz) state.providers = [ersatz];
+            }
             if (state.providers.length === 0) throw new Error("EMPTY");
             return state.providers;
         });
+}
+
+/* 1.5.97 (P2-14): wandelt eine Xtream-Adresse aus der QR-Eingabe in eine
+   benutzbare Leitung um. Akzeptiert http(s)://host:port/benutzer/pass und
+   get.php?username=..&password=.. . Gibt null zurueck, wenn weder
+   Benutzer noch Passwort erkennbar sind (reine .m3u-Downloadlinks kann
+   die App nicht als Leitungsersatz verwenden). */
+function xtreamAusUrl(u) {
+    u = String(u || "").trim();
+    var proto = /^https:\/\//i.test(u) ? "https" : (/^http:\/\//i.test(u) ? "http" : "");
+    if (!proto) return null;
+    var rest = u.replace(/^https?:\/\//i, "");
+    var host = rest.split("/")[0];
+    if (!host) return null;
+    var mq = /[?&]username=([^&]+)&password=([^&]+)/i.exec(u);
+    if (mq) return { server_url: proto + "://" + host, username: decodeURIComponent(mq[1]), password: decodeURIComponent(mq[2]), label: "Playlist (QR)" };
+    var teile = rest.slice(host.length).replace(/^\/+/, "").replace(/\/+$/, "").split("/");
+    if (teile.length >= 2 && teile[0] && teile[1]) return { server_url: proto + "://" + host, username: teile[0], password: teile[1], label: "Playlist (QR)" };
+    return null;
 }
 
 /* Sicherheits-Passwort: verschlüsselte Zeile entschlüsseln (wie Android
@@ -615,7 +671,12 @@ function detailZusatzLaden(m) {
         var t = o.tmdb || o.tmdb_id || (o.movie_data && (o.movie_data.tmdb || o.movie_data.tmdb_id));
         return (t && String(t).trim()) ? String(t).trim() : null;
     }
-    xtream(primaryProvider(), "get_vod_info", { stream_id: m.stream_id }).then(function (antw) {
+    /* 1.5.97 (P2-20/P3-37): der Xtream-Standardparameter heisst vod_id —
+       stream_id wird zum Selbstschutz mitgesandt. Das Promise wird gemerkt,
+       damit openMovieDetail dieselbe Anfrage nutzt statt eine zweite zu senden. */
+    var infoP = xtream(primaryProvider(), "get_vod_info", { vod_id: m.stream_id, stream_id: m.stream_id });
+    state.__mdInfoP = { id: String(m.stream_id), p: infoP };
+    infoP.then(function (antw) {
         var info = antw && antw.info ? antw.info : (antw && antw.movie_data ? antw.movie_data : null);
         state.__mdInfo = info;
         if (desc && info && info.movie_plot && !desc.dataset.filled) {
@@ -663,7 +724,12 @@ function xtream(provider, action, extra) {
         encodeURIComponent(provider.username) + "&password=" + encodeURIComponent(provider.password) +
         "&action=" + action;
     if (extra) for (var k in extra) url += "&" + k + "=" + encodeURIComponent(extra[k]);
-    return httpGetJson(url);
+    /* webOS wartet standardmaessig nur 15 s. Die kompletten Film-/Serienlisten
+       sind gross und brauchen auf dem Server teils 30-60 s. FireTV wartet
+       laenger. Nur fuer diese zwei Aktionen erhoehen, damit die Qwen-Fassung
+       sonst unveraendert bleibt. */
+    var tmo = (action === "get_vod_streams" || action === "get_series") ? 60000 : 15000;
+    return httpGetJson(url, null, tmo);
 }
 
 /* Stream-URLs (identisch zu CredStore.kt) */
@@ -720,7 +786,6 @@ function show(id) {
     state.currentView = id;
     /* Vorschaufenster haengt an der Live-Ansicht - ausserhalb schliessen */
     if (id !== "view-home") pvStop();
-    if (id !== "view-home" && typeof movieRowPreviewStop === "function") movieRowPreviewStop();
     /* Hintergrund-Bereinigung kann Listen geleert haben - beim Anzeigen
        der Hauptansicht zuerst dafuer sorgen, dass alles wieder steht. */
     if (id === "view-home") {
@@ -757,8 +822,12 @@ function show(id) {
             fokusSetzen(start || s0[0]);
         }, 140);
     }
-}
+    /* 1.5.97 (P1-3): Die Zeile stand als verwaistes Statement HINTER show()
+       und lief genau einmal beim Skriptladen (state.lang war dann noch
+       undefined) — dynamisch gebaute Views bekamen nie ihre Uebersetzung.
+       Jetzt regulärer Abschluss von show(). */
     try { if (typeof i18nApply === "function" && state.lang) setTimeout(i18nApply, 0); } catch (e) {}
+}
 
 function setPairMsg(text, cls) {
     var el = document.getElementById("pair-msg");
@@ -767,7 +836,15 @@ function setPairMsg(text, cls) {
 }
 
 /* =====================================================================
- *  Kindersicherung (PIN, SHA-256)
+ *  Kindersicherung (PIN)
+ *
+ *  1.5.97 (P2-17): 4–6-stellige PINs ungesalzen zu hashen (10^6 Moeglich-
+ *  keiten) war offline trivial zu knacken, und der djb2-Fallback ohne
+ *  WebCrypto war zum SHA-Pfad INKOMPATIBEL (geraeteuebergreifender
+ *  Lockout). Neu: Salz + PBKDF2 ("p2$<salt>$<hash>"). Fehlt WebCrypto,
+ *  rechnet der eingebettete SHA-256 aus identity.js weiter ("p1$...")
+ *  — deterministisch wie der WebCrypto-SHA, nicht wie djb2. Alte
+ *  ungesalzene Hashes bleiben pruefbar und werden leise hochgezogen.
  * ===================================================================== */
 
 function sha256hex(str) {
@@ -776,19 +853,60 @@ function sha256hex(str) {
             return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
         });
     }
-    var h = 5381;
-    for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
-    return Promise.resolve(("00000000" + (h >>> 0).toString(16)).slice(-8) + str.length);
+    if (window.SmartysIdentity && SmartysIdentity._sha256Embedded && SmartysIdentity._utf8Encode) {
+        var d = SmartysIdentity._sha256Embedded(SmartysIdentity._utf8Encode(str));
+        return Promise.resolve(Array.prototype.map.call(new Uint8Array(d), function (b) { return ("0" + b.toString(16)).slice(-2); }).join(""));
+    }
+    return Promise.resolve("");
 }
 function pinEnabled() { return lsGet("pin_enabled", false); }
+var PIN_ITERATIONEN = 60000;
+function pinSaltB64() {
+    var b = new Uint8Array(16);
+    if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
+    else for (var i = 0; i < b.length; i++) b[i] = (Math.random() * 256) | 0;
+    var s = "";
+    for (var j = 0; j < b.length; j++) s += String.fromCharCode(b[j]);
+    return btoa(s);
+}
+function pinHashNeu(pin, saltB64) {
+    if (!window.crypto || !crypto.subtle || !crypto.subtle.importKey || !crypto.subtle.deriveBits) {
+        return Promise.reject(new Error("kein PBKDF2"));
+    }
+    return crypto.subtle.importKey("raw", new TextEncoder().encode(pin), { name: "PBKDF2" }, false, ["deriveBits"])
+        .then(function (kb) {
+            return crypto.subtle.deriveBits(
+                { name: "PBKDF2", salt: secB64ToBytes(saltB64), iterations: PIN_ITERATIONEN, hash: "SHA-256" }, kb, 256);
+        })
+        .then(function (buf) {
+            return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+        });
+}
 function verifyPin(pin, cb) {
     var stored = lsGet("pin_hash", null);
     if (!stored) { cb(false); return; }
-    sha256hex(pin).then(function (h) { cb(h === stored); });
+    var s = String(stored);
+    if (s.indexOf("p2$") === 0 || s.indexOf("p1$") === 0) {
+        var f = s.split("$");
+        var job = (f[0] === "p2") ? pinHashNeu(pin, f[1]) : sha256hex(f[1] + "|" + pin);
+        job.then(function (h) { cb(h && h === f[2]); }).catch(function () { cb(false); });
+        return;
+    }
+    /* Altbestand (ungsalzener SHA-256): pruefen und beim Erfolg leise
+       auf die salzung hochziehen — ohne erneutes Passwort-Eingeben. */
+    sha256hex(pin).then(function (h) {
+        if (h && h === s) setPin(pin, function () { cb(true); });
+        else cb(false);
+    });
 }
 function setPin(pin, cb) {
-    sha256hex(pin).then(function (h) {
-        lsSet("pin_hash", h); lsSet("pin_enabled", true); cb(true);
+    var salt = pinSaltB64();
+    pinHashNeu(pin, salt).then(function (h) {
+        lsSet("pin_hash", "p2$" + salt + "$" + h); lsSet("pin_enabled", true); cb(true);
+    }).catch(function () {
+        sha256hex(salt + "|" + pin).then(function (h) {
+            lsSet("pin_hash", "p1$" + salt + "$" + h); lsSet("pin_enabled", true); cb(true);
+        });
     });
 }
 function disablePin() { lsDel("pin_hash"); lsSet("pin_enabled", false); }
@@ -829,8 +947,9 @@ function ensureDefaultProfile() {
  *  haelt ihn fern, eine Liste nicht.
  *
  *  Zwei Ebenen:
- *  1) appinfo.json "screenSaverProperties": {"preferredType": 2} hebt den
- *     Timeout offiziell auf 30 Minuten (und dimmt nur den OSD-Bereich).
+ *  1) (Historie: bis 1.5.95 stand in appinfo.json ein
+ *     "screenSaverProperties": {"preferredType": 2}. Seit 1.5.96 ist die
+ *     Datei bewusst minimal — der Block fehlt, dieser Weg existiert nicht mehr.)
  *  2) Der tvpower-Dienst fragt vor dem Start per
  *     registerScreenSaverRequest an; wer mit ack:false antwortet, haelt ihn
  *     ganz auf. WebOSServiceBridge ist auf webOS 6 die einzige Bruecke -
@@ -871,9 +990,11 @@ function chK(key) { return profileScope("chl_" + key); }
 
 function makeCatPrefs(scope) {
     var cp = {};
-    cp.order = function () { return lsGet(catK(scope, "order"), []); };
-    cp.hidden = function () { return lsGet(catK(scope, "hidden"), []); };
-    cp.renames = function () { return lsGet(catK(scope, "rename"), {}); };
+    /* 1.5.97 (P2-10): applyTo/isHidden laufen pro Render ueber alle Gruppen —
+       Snapshot-Cache statt JSON-Parse pro Aufruf. */
+    cp.order = function () { return lsGetCached(catK(scope, "order"), []); };
+    cp.hidden = function () { return lsGetCached(catK(scope, "hidden"), []); };
+    cp.renames = function () { return lsGetCached(catK(scope, "rename"), {}); };
     /* Sortiermodus wie in der Desktop-App: Nummer ("num", Playlist-Reihenfolge)
        -> A-Z ("name") -> Manuell ("manual", gespeicherte Reihenfolge).
        Default: "manual", sobald eine gespeicherte Reihenfolge existiert,
@@ -901,18 +1022,20 @@ function makeCatPrefs(scope) {
             return list;
         }
         if (modus === "num") return list;
-        var ord = cp.order();
+        /* 1.5.97 (P2-9): moveTop/moveBottom speichern Strings, die API
+           liefert Numbers —vergleich durchgaengig normalisiert. */
+        var ord = cp.order().map(String);
         if (!ord.length) return list;
         var inOrd = [];
         for (var i = 0; i < ord.length; i++) {
-            for (var j = 0; j < list.length; j++) if (list[j].category_id === ord[i]) { inOrd.push(list[j]); break; }
+            for (var j = 0; j < list.length; j++) if (String(list[j].category_id) === ord[i]) { inOrd.push(list[j]); break; }
         }
-        var rest = list.filter(function (c) { return ord.indexOf(c.category_id) < 0; });
+        var rest = list.filter(function (c) { return ord.indexOf(String(c.category_id)) < 0; });
         return inOrd.concat(rest);
     };
     cp.currentOrder = function (cats) {
-        var ids = (cats || []).map(function (c) { return c.category_id; });
-        var saved = cp.order().filter(function (id) { return ids.indexOf(id) >= 0; });
+        var ids = (cats || []).map(function (c) { return String(c.category_id); });
+        var saved = cp.order().map(String).filter(function (id) { return ids.indexOf(id) >= 0; });
         return saved.concat(ids.filter(function (id) { return saved.indexOf(id) < 0; }));
     };
     cp.saveOrder = function (ids) { lsSet(catK(scope, "order"), ids); };
@@ -924,12 +1047,12 @@ function makeCatPrefs(scope) {
     /* Manuelles Verschieben schaltet auf Modus "manual" um (Desktop-Praezedenz) */
     cp.moveUp = function (catId, cats) {
         var list = cp.currentOrder(cats).slice();
-        var i = list.indexOf(catId);
+        var i = list.map(String).indexOf(String(catId));   /* 1.5.97: String/Number */
         if (i > 0) { list.splice(i, 1); list.splice(i - 1, 0, catId); cp.saveOrder(list); cp.setSortMode("manual"); }
     };
     cp.moveDown = function (catId, cats) {
         var list = cp.currentOrder(cats).slice();
-        var i = list.indexOf(catId);
+        var i = list.map(String).indexOf(String(catId));   /* 1.5.97: String/Number */
         if (i >= 0 && i < list.length - 1) { list.splice(i, 1); list.splice(i + 1, 0, catId); cp.saveOrder(list); cp.setSortMode("manual"); }
     };
     cp.setLabel = function (catId, label) {
@@ -939,8 +1062,8 @@ function makeCatPrefs(scope) {
         lsSet(catK(scope, "rename"), r);
     };
     cp.hideMany = function (ids) {
-        var h = cp.hidden();
-        (ids || []).forEach(function (id) { if (h.indexOf(id) < 0) h.push(id); });
+        var h = cp.hidden().slice();   /* 1.5.97: nie den Snapshot-Cache inplace aendern */
+        (ids || []).forEach(function (id) { if (h.map(String).indexOf(String(id)) < 0) h.push(id); });
         lsSet(catK(scope, "hidden"), h);
     };
     cp.setHidden = function (catId, aus) {
@@ -983,13 +1106,15 @@ function makeCatPrefs(scope) {
 
 function makeChanPrefs() {
     var cp = {};
-    cp.hidden = function () { return lsGet(chK("hidden"), []); };
+    /* 1.5.97 (P2-10): computeVisibleChannels/EPG pruefen damit jeden der
+       bis zu ~21.000 Sender — Snapshot-Cache statt Parse pro Aufruf. */
+    cp.hidden = function () { return lsGetCached(chK("hidden"), []); };
     cp.isHidden = function (id) { return cp.hidden().indexOf(id) >= 0; };
-    cp.locked = function () { return lsGet(chK("locked"), []); };
+    cp.locked = function () { return lsGetCached(chK("locked"), []); };
     cp.isLocked = function (id) { return cp.locked().indexOf(id) >= 0; };
     cp.sortMode = function () { return lsGet(chK("sort"), "num"); };
     cp.setSortMode = function (m) { lsSet(chK("sort"), m); lsDel(chK("order")); };
-    cp.orderIds = function () { return lsGet(chK("order"), []); };
+    cp.orderIds = function () { return lsGetCached(chK("order"), []); };
     cp.apply = function (channels) {
         var list = (channels || []).slice();
         if (cp.sortMode() === "name") list.sort(function (a, b) { return (a.name || "").localeCompare(b.name || "", "de"); });
@@ -1181,8 +1306,7 @@ function openCatMenu(scope, cat, mode) {
 function renderCatMenuMode() {
     var scope = menuState.scope;
     var cat = menuState.cat;
-    var prefs = makeCatPrefs(scope);
-    var all = makeCatPrefs(scope).applyTo; // placeholder
+    var prefs = makeCatPrefs(scope);   /* 1.5.97 (P3-22): toter "placeholder"-Rest entfernt */
     var cats = scope === "live" ? state.categories : (scope === "movies" ? state.vodCategories : state.seriesCategories);
     var body = document.getElementById("menu-body");
     body.innerHTML = "";
@@ -1196,9 +1320,15 @@ function renderCatMenuMode() {
         var r = function (c) {
             var row = document.createElement("div");
             row.className = "menu-row";
-            /* 1.5.99: Sortierung nur noch in den Einstellungen
-               („Gruppen sortieren & ausblenden"). Das Kategorie-Menue
-               in der normalen Ansicht bietet sie nicht mehr an. */
+            var modi = ["num", "name", "manual"];
+            var modusLabel = { num: "Nummer", name: "A–Z", manual: "Manuell" };
+            row.appendChild(menuButton(" → Sortierung: " + modusLabel[prefs.sortMode()], "mini", function () {
+                var i = modi.indexOf(prefs.sortMode());
+                prefs.setSortMode(modi[(i + 1) % modi.length]);
+                menuRefresh();
+                renderCatMenuMode();
+            }));
+            body.appendChild(row);
             var vis = prefs.applyTo(cats).filter(function (c2) { return c2.category_id === cat.category_id; });
             var first = vis.length === 0 || vis[0].category_id === cat.category_id;
             var last = vis.length > 0 && vis[vis.length - 1].category_id === cat.category_id;
@@ -1227,11 +1357,12 @@ function renderCatMenuMode() {
             body.appendChild(r2);
             var r3 = document.createElement("div");
             r3.className = "menu-row";
-            r3.appendChild(menuButton("🚫 " + prefs.isHidden(cat.category_id) ? "👁 Wieder einblenden" : "🚫 Ausblenden", prefs.isHidden(cat.category_id) ? "" : "danger", function () {
-                if (prefs.isHidden(cat.category_id)) prefs.hideMany([]);
-                // toggle: einblenden = aus hidden entfernen
-                var h = prefs.hidden().filter(function (id) { return id !== cat.category_id; });
-                lsSet(catK(scope, "hidden"), h);
+            /* 1.5.97 (P2-8): "+" band staerker als der Ternary — der Knopf
+               hiess immer "Wieder einblenden" und ein Ausblenden war
+               unmoeglich (Handler entfernte nur aus hidden, dazu mit
+               striktem Number/String-Vergleich). Jetzt echter Toggle. */
+            r3.appendChild(menuButton(prefs.isHidden(cat.category_id) ? "👁 Wieder einblenden" : "🚫 Ausblenden", prefs.isHidden(cat.category_id) ? "" : "danger", function () {
+                prefs.toggle(cat.category_id);
                 menuRefresh();
                 openCatMenu(scope, cat, 0);
             }));
@@ -1267,7 +1398,8 @@ function renderCatMenuMode() {
         top.appendChild(menuButton("▲ Block oben", "mini", function () {
             var ids = [];
             var cur = prefs.currentOrder(cats).slice();
-            cur.forEach(function (id) { if (marked.indexOf(id) >= 0) ids.push(id); });
+            var markStr = menuState.marked.map(String);   /* 1.5.97: currentOrder liefert Strings */
+            cur.forEach(function (id) { if (markStr.indexOf(String(id)) >= 0) ids.push(id); });
             if (ids.length > 0) {
                 var moved = cur.filter(function (id) { return ids.indexOf(id) < 0; });
                 prefs.saveOrder(ids.concat(moved));
@@ -1277,7 +1409,8 @@ function renderCatMenuMode() {
         top.appendChild(menuButton("▼ Block unten", "mini", function () {
             var ids = [];
             var cur = prefs.currentOrder(cats).slice();
-            cur.forEach(function (id) { if (marked.indexOf(id) >= 0) ids.push(id); });
+            var markStr = menuState.marked.map(String);   /* 1.5.97: currentOrder liefert Strings */
+            cur.forEach(function (id) { if (markStr.indexOf(String(id)) >= 0) ids.push(id); });
             if (ids.length > 0) {
                 var moved = cur.filter(function (id) { return ids.indexOf(id) < 0; });
                 prefs.saveOrder(moved.concat(ids));
@@ -1286,7 +1419,7 @@ function renderCatMenuMode() {
         }));
         top.appendChild(menuButton("🚫 Nur markierte behalten", "mini danger", function () {
             prefs.unhideAll();
-            prefs.hideMany(prefs.currentOrder(cats).filter(function (id) { return menuState.marked.indexOf(id) < 0; }));
+            prefs.hideMany(prefs.currentOrder(cats).filter(function (id) { return menuState.marked.map(String).indexOf(String(id)) < 0; }));  /* 1.5.97 */
             menuRefresh(); renderCatMenuMode();
         }));
         top.appendChild(menuButton("🚫 Markierte ausblenden", "mini danger", function () {
@@ -1987,9 +2120,11 @@ function jfAnmelden(base, user, pw) {
                     lsSet("jftoken", o.AccessToken);
                     lsSet("jfuser", (o.User && o.User.Id) || "");
                     lsSet("jfname", (o.User && o.User.Name) || user);
-                    /* Auto-Reconnect: Credentials sichern, damit der naechste
-                       App-Start die Verbindung ohne Nachfrage wiederherstellt. */
-                    lsSet("jfauto_pw", pw);
+                    /* 1.5.97 (P2-15): Passwort wird NICHT mehr persistiert —
+                       der Jellyfin-AccessToken ist langlebig und reicht fuer
+                       den naechsten Start. Ein einstmalig gespeichertes
+                       Klartext-Passwort wird geloescht. */
+                    lsDel("jfauto_pw");
                     lsSet("jfauto_user", user);
                     setTimeout(function () { if (typeof jfVodLaden === "function") jfVodLaden(); }, 100);
                     res(o);
@@ -2132,6 +2267,11 @@ function camHlsConfig() {
 function openCam(i) {
     var c = camListe()[i];
     if (!c) return;
+    /* 1.5.97 (P2-6): zweiter Kachel-Klick ohne closeCam() ueberschrieb
+       state.camTimer (altes JPEG-Intervall lief fur immer weiter) und
+      liess die alte camHls-Instanz am alten Stream haengen. Erst aufraeumen. */
+    if (state.camHls) { try { state.camHls.destroy(); } catch (e) {} state.camHls = null; }
+    if (state.camTimer) { clearInterval(state.camTimer); state.camTimer = null; }
     var box = document.getElementById("cam-player");
     var stage = document.getElementById("cam-stage");
     var tit = document.getElementById("cam-title");
@@ -2497,7 +2637,10 @@ function wandStopp() {
     wandHlsListe = [];
     /* Serverseitige ffmpeg-Sitzungen freigeben (das Backend hat einen
        Stopp-Endpunkt) — sonst bleiben Transcode-Plaetze belegt. */
-    var base = camServerUrl();
+    /* 1.5.97 (P2-7): die Streams laufen auf dem ffmpeg-Backend (:8090 —
+       camBackendBasis schreibt :1986 um), die Stops gingen an die rohe
+       go2rtc-Adresse und landeten am falschen Dienst. */
+    var base = camBackendBasis(camServerUrl());
     if (base && CAM_FIRMEN.length) {
         CAM_FIRMEN.forEach(function (c) {
             http("GET", base + "/api/stream/stop/" + encodeURIComponent(c.id), { timeout: 4000 })
@@ -2855,6 +2998,10 @@ function afterUnlock() {
  *  PIN-Gate UI
  * ===================================================================== */
 
+/* Pin-Eingabe des Sperrbildschirms; renderPinGate setzt die Prueffunktion,
+   der OK-Tastenhandler unten bedient sie (1.5.97, P1-2). */
+var pinGatePruefen = null;
+
 function renderPinGate() {
     var pad = document.getElementById("pin-pad");
     pad.innerHTML = "";
@@ -2873,10 +3020,14 @@ function renderPinGate() {
     }
     function submit(pin) {
         verifyPin(pin, function (ok) {
-            if (ok) { afterUnlock(); }
-            else { input = ""; drawDots(); err.classList.remove("hidden"); }
+            if (ok) { pinGatePruefen = null; afterUnlock(); }
+            else { input = ""; drawDots(); err.textContent = "Falsche PIN"; err.classList.remove("hidden"); }
         });
     }
+    pinGatePruefen = function () {
+        if (input.length < 4) { err.textContent = "PIN muss mindestens 4 Ziffern haben"; err.classList.remove("hidden"); return; }
+        submit(input);
+    };
     keys.forEach(function (key) {
         var b = document.createElement("button");
         b.className = "pin-key";
@@ -2890,12 +3041,84 @@ function renderPinGate() {
         };
         pad.appendChild(b);
     });
+    /* 1.5.97 (P1-2a): Auto-Submit gab es nur bei Laenge 6 — wer eine 4- oder
+       5-stellige PIN setzte (Einstellungen erlauben 4–6), kam NIE mehr
+       rein. Expliziter Bestaetigungs-Knopf (volle Zeile) loest das. */
+    var okB = document.createElement("button");
+    okB.className = "pin-key pin-ok";
+    okB.textContent = "✔ OK";
+    okB.onclick = function () { err.classList.add("hidden"); if (pinGatePruefen) pinGatePruefen(); };
+    pad.appendChild(okB);
     drawDots();
+    /* 1.5.97 (P1-2b): Initialfokus auf Taste "1" — ohne Fokus verliefen
+       alle Tasten im Nichts. Pfeile navigieren ueber geoNav (unten). */
+    setTimeout(function () {
+        if (state.currentView !== "view-pin") return;
+        var k = pad.querySelector(".pin-key");
+        if (k && window.fokusSetzen) fokusSetzen(k);
+    }, 80);
 }
+
+/* 1.5.97 (P1-2): OK (13/29443) im PIN-Gate klickt die fokussierte Taste;
+   ohne Tastenfokus prueft sie die Eingabe. Auf webOS feuert der
+   OK-Code 29443 auf Buttons KEIN nativen click. */
+document.addEventListener("keydown", function (e) {
+    if (state.currentView !== "view-pin") return;
+    if (e.keyCode !== 13 && e.keyCode !== 29443) return;
+    var el = document.activeElement;
+    if (el && el.classList && el.classList.contains("pin-key")) {
+        e.preventDefault(); e.stopPropagation();
+        el.click();
+    } else if (pinGatePruefen) {
+        e.preventDefault(); e.stopPropagation();
+        pinGatePruefen();
+    }
+}, true);
 
 /* =====================================================================
  *  Profil-UI
  * ===================================================================== */
+
+/* 1.5.97 (P2-18): window.prompt() unterstuetzt der webOS-WebView nicht —
+   "Neues Profil" tat am Fernseher wirkungslos nichts (sofort null).
+   Eingabe jetzt wie beim FSK-PIN ueber das Menue-Overlay: das
+   input.focus() oeffnet auf webOS die System-Bildschirmtastatur.
+   prompt bleibt Browser-Fallback fuer den Dev-Debug. */
+function profilNameEingabe(fertig) {
+    var onTv = !!(window.PalmSystem || (window.webOS && window.webOS.service));
+    if (!onTv && typeof prompt === "function") {
+        var pn = prompt("Profilname:");
+        fertig(pn && pn.trim() ? pn.trim() : "");
+        return;
+    }
+    document.getElementById("menu-title").textContent = "Neues Profil";
+    var nb = document.getElementById("menu-body");
+    nb.innerHTML = '<div class="menu-note">Name des neuen Profils:</div>';
+    var row = document.createElement("div");
+    row.className = "menu-row";
+    var inp = document.createElement("input");
+    inp.type = "text";
+    inp.autocomplete = "off";
+    inp.className = "menu-input";
+    inp.placeholder = "z. B. Kinder";
+    var go = menuButton("Anlegen", "gold", function () {
+        var v = (inp.value || "").trim();
+        if (!v) { try { inp.focus(); } catch (e) {} return; }
+        closeMenu();
+        fertig(v);
+    });
+    var cancel = menuButton("Abbrechen", "", function () { closeMenu(); fertig(""); });
+    row.appendChild(inp);
+    row.appendChild(go);
+    row.appendChild(cancel);
+    nb.appendChild(row);
+    inp.onkeydown = function (e) {
+        if (e.keyCode === 13 || e.keyCode === 29443) { e.preventDefault(); e.stopPropagation(); go.click(); }
+    };
+    document.getElementById("menu-overlay").classList.remove("hidden");
+    try { inp.focus(); } catch (e) {}
+    if (typeof i18nApply === "function" && state.lang) setTimeout(i18nApply, 0);
+}
 
 function renderProfiles() {
     var grid = document.getElementById("profile-grid");
@@ -2918,14 +3141,14 @@ function renderProfiles() {
     add.className = "profile-card";
     add.innerHTML = '<div class="profile-avatar add">＋</div><div class="profile-name">Neues Profil</div>';
     add.onclick = function () {
-        var name = prompt("Profilname:");
-        if (name && name.trim()) {
+        profilNameEingabe(function (name) {
+            if (!name) return;
             var list = getProfiles();
             var colors = ["#FFC94D", "#6FCF9F", "#6FB1FF", "#FF9B9B", "#B48CFF", "#4FD1C5"];
-            list.push({ id: "p" + Date.now(), name: name.trim(), color: colors[list.length % colors.length] });
+            list.push({ id: "p" + Date.now(), name: name, color: colors[list.length % colors.length] });
             saveProfiles(list);
             renderProfiles();
-        }
+        });
     };
     grid.appendChild(add);
 }
@@ -3112,12 +3335,13 @@ function xmltvAusWorker(payload) {
 /* Alter Weg (synchron) — bleibt als Rueckfallebene, falls ein Geraet keine
    Worker erlaubt oder der Worker nicht startet. */
 function xmltvKlassisch(url) {
-    return http("GET", url, { timeout: 12000 }).then(function (xhr) {
+    /* 1.5.97 (P2-12): 12 s waren fuer 60-100 MB XML ueber TV-WLAN zu kurz —
+       der Fallback scheiterte regelmaessig, obwohl der Download lief. */
+    return http("GET", url, { timeout: 90000 }).then(function (xhr) {
         if (xhr.status !== 200) throw new Error("HTTP " + xhr.status);
         state.xmltv = parseXmltv(xhr.responseText);
-        /* Der Rohtext (bei grossen Anbietern 60-100 MB) bleibt sonst als
-           xhr.responseText im Speicher haengen. Explizit freigeben. */
-        try { xhr.responseText = null; } catch (e) {}
+        /* 1.5.97 (P3-30): xhr.responseText ist read-only — die frühere
+           Zuweisung tat nichts. Der Rohtext geht mit dem XHR in die GC. */
     }).catch(function () {
         state.xmltv = { byId: {}, byName: {}, ready: false };
     });
@@ -3222,6 +3446,18 @@ function ladeDeJson() {
 }
 
 function loadXmltv() {
+    /* 1.5.97 (P2-14): die per QR-Web (Handy) eingetragene EPG-Adresse wurde
+       bisher gespeichert, aber NIE gelesen. Sie ist jetzt die bevorzugte
+       Quelle; bei Fehler faellt sie lautlos auf die bisherige Kette zurueck. */
+    var eigene = String(lsGet("epgurl", "") || "").trim();
+    if (eigene) {
+        return loadXmltvUrl(eigene).then(function () { nachXmltvGeladen(); })
+            .catch(function () { return epgKette(); });
+    }
+    return epgKette();
+}
+
+function epgKette() {
     /* 1.5.89: Zuerst das EPG vom eigenen Panel als JSON (schnell, eigenes
        Hosting). Nur wenn das scheitert: klassische Kette (Anbieter-XMLTV ->
        Panel-XML) — dort gilt die bisherige Prioritaet (Anbieter gewinnt). */
@@ -3274,38 +3510,39 @@ function loadXmltvUrl(url) {
 
         var fertig = false;
         function aufraeumen() { try { w.terminate(); } catch (e) {} }
+        function rueckfall() {
+            if (fertig) return;
+            fertig = true;
+            clearTimeout(notTimer); aufraeumen();
+            xmltvKlassisch(url).then(resolve, reject);
+        }
         /* 1.5.88: Worker-Fehler sofort zur Rueckfallebene statt stillschweigend
            aussitzen — Chrome 132 (webOS 26) laedt den file://-Worker u.U. gar
            nicht; ohne onerror-Hook wartete der Start dann 60 s und fror danach
-           beim Sync-Parse ein (Fernbedienung tot). */
-        w.onerror = function () {
-            if (fertig) return;
-            fertig = true;
-            clearTimeout(notTimer); aufraeumen();
-            xmltvKlassisch(url).then(resolve, reject);
-        };
-        var notTimer = setTimeout(function () {
-            if (fertig) return;
-            fertig = true; aufraeumen();
-            /* Worker haengt (alter Kern / kein Thread): synchron nachziehen,
-               damit der Nutzer trotzdem EPG bekommt. */
-            xmltvKlassisch(url).then(resolve, reject);
-        }, 8000);
+           beim Sync-Parse ein (Fernbedienung tot).
+           1.5.97 (P3-22): die zweite, identische onerror-Zuweisung war toter
+           Ballast — jetzt eine Zuweisung. */
+        w.onerror = rueckfall;
+        /* 1.5.97 (P2-12): das alte 8-s-Fenster feuerte den Fallback auch bei
+           gesundem Worker ( grosses XML laedt laenger als 8 s ) — Ergebnis:
+           doppelter Download + Synchrondatenparse im Hauptthread
+           (Fernbedienung tot). Der Timer ist jetzt nur noch START-Ueberwachung;
+           meldet sich der Worker lebendig, gilt eine harte Obergrenze von 150 s. */
+        var notTimer = setTimeout(rueckfall, 8000);
 
         w.onmessage = function (ev) {
             if (fertig) return;
+            var d = ev.data || {};
+            if (d.ready && !d.byId) {          /* Lebenszeichen: Start-Timer weg, Obergrenze rein */
+                clearTimeout(notTimer);
+                notTimer = setTimeout(rueckfall, 150000);
+                return;
+            }
             fertig = true;
             clearTimeout(notTimer); aufraeumen();
-            var d = ev.data || {};
             if (d.error || !d.byId) { reject(new Error(d.error || "Worker ohne Daten")); return; }
             state.xmltv = xmltvAusWorker(d);
             resolve();
-        };
-        w.onerror = function () {
-            if (fertig) return;
-            fertig = true;
-            clearTimeout(notTimer); aufraeumen();
-            xmltvKlassisch(url).then(resolve, reject);
         };
         w.postMessage({ url: url, von: jetzt - EPG_VON_MS, bis: jetzt + EPG_BIS_MS });
     });
@@ -3372,7 +3609,10 @@ function parseXmltv(xml) {
 
 function parseXmltvTime(s) {
     if (!s) return 0;
+    /* 1.5.97 (P3-23): NaN-Guard wie im Worker — krumme XMLTV-Zeiten lieferten
+       bisher NaN und vergifteten die EPG-Sortierung. */
     var core = s.substring(0, 14);
+    if (core.length < 14) return 0;
     var tz = 0;
     if (s.indexOf("+") > 8) {
         var o = s.substring(s.lastIndexOf("+") + 1, s.lastIndexOf("+") + 5);
@@ -3552,7 +3792,7 @@ function renderLiveCategories() {
             fokusErstenSender();
             if (state.demo) loadDemoEpg();
         };
-        /* 1.5.99: kein Doppelklick-Menue mehr in der normalen Ansicht. */
+        d.ondblclick = function (ev) { ev.stopPropagation(); openCatMenu("live", c, 0); };
         d.tabIndex = 0;
         el.appendChild(d);
     });
@@ -3882,6 +4122,10 @@ function renderGridVirt(el, daten, scope, itemHtml) {
     }
 }
 
+/* 2D-Navigation im Gitter ueber den Daten-Index. Links/rechts in der
+   Reihe, hoch/runter um eine Spaltenzahl. Am linken Rand geht es in die
+   Kategorie-Spalte, am oberen Rand ins Suchfeld - wie bei den Sendern. */
+
 /* =====================================================================
  *  v1.5.97: Filmansicht — Coverwand ODER Vorschau Style
  *
@@ -4072,6 +4316,7 @@ function navMovieRow(el, daten, delta, vertikal) {
 }
 
 
+
 function navGrid(scope, delta, vertikal) {
     var el = document.getElementById(scope === "movies" ? "movies-grid" : "series-grid");
     var daten = scope === "movies" ? state.visibleMovies : state.visibleSeries;
@@ -4143,7 +4388,7 @@ function renderMovies() {
         d.setAttribute("data-mcat-id", c.category_id);
         d.textContent = mprefs.labelOf(c);
         d.onclick = function () { if (window.__lpFlag) return; state.selectedMovieCat = c.category_id; renderMovies(); katFokus(c.category_id); };
-        /* 1.5.99: kein Doppelklick-Menue mehr in der normalen Ansicht. */
+        d.ondblclick = function (ev) { ev.stopPropagation(); openCatMenu("movies", c, 0); };
         cats.appendChild(d);
     });
     catHinweisZeile(cats);
@@ -4157,21 +4402,17 @@ function renderMovies() {
     state.visibleMovies = shown;
 
     document.getElementById("movies-count").textContent = shown.length + " Filme";
-    var mGrid = document.getElementById("movies-grid");
-    movieRowPreviewStop();
-    state.movieRowStart = 0;
     if (filmansichtPreview()) {
-        renderMovieRow(mGrid, shown);
-    } else {
-        mGrid.className = "grid";
-        renderGridVirt(mGrid, shown, "movies", function (m) {
-            var poster = m.stream_icon || m.direct_source || "";
-            var rating = m.rating_5based && +m.rating_5based > 0 ? '★ ' + (+m.rating_5based).toFixed(1) : "";
-            return '<div class="poster">' + (poster ? '<img src="' + esc(poster) + '" loading="lazy" decoding="async" data-retry="0" onerror="plakatFehlgeschlagen(this)">' : '<div class="poster-empty">🎬</div>') +
-                (rating ? '<span class="rating">' + rating + '</span>' : '') + '</div>' +
-                '<div class="grid-title">' + esc(cleanDisplayTitle(m.name)) + '</div>';
-        });
+        renderMovieRow(document.getElementById("movies-grid"), shown);
+        return;
     }
+    renderGridVirt(document.getElementById("movies-grid"), shown, "movies", function (m) {
+        var poster = m.stream_icon || m.direct_source || "";
+        var rating = m.rating_5based && +m.rating_5based > 0 ? '★ ' + (+m.rating_5based).toFixed(1) : "";
+        return '<div class="poster">' + (poster ? '<img src="' + esc(poster) + '" loading="lazy" decoding="async" data-retry="0" onerror="plakatFehlgeschlagen(this)">' : '<div class="poster-empty">🎬</div>') +
+            (rating ? '<span class="rating">' + rating + '</span>' : '') + '</div>' +
+            '<div class="grid-title">' + esc(m.name) + '</div>';
+    });
 }
 
 function renderSeries() {
@@ -4197,7 +4438,7 @@ function renderSeries() {
         d.setAttribute("data-scat-id", c.category_id);
         d.textContent = sprefs.labelOf(c);
         d.onclick = function () { if (window.__lpFlag) return; state.selectedSeriesCat = c.category_id; renderSeries(); katFokus(c.category_id); };
-        /* 1.5.99: kein Doppelklick-Menue mehr in der normalen Ansicht. */
+        d.ondblclick = function (ev) { ev.stopPropagation(); openCatMenu("series", c, 0); };
         cats.appendChild(d);
     });
     catHinweisZeile(cats);
@@ -4227,6 +4468,7 @@ function movieYear(m) {
 }
 
 function openMovieDetail(m) {
+    state.mdToken = String(m.stream_id);   /* 1.5.97 (P2-20): Spaet-Callbacks duerfen nur in DIESE Ansicht schreiben */
     show("view-movie-detail");
     var el = document.getElementById("movie-detail");
     var resumePos = state.resume["vod:movie:" + m.stream_id] || 0;   /* 1.5.15: gleicher Schluessel wie Speichern */
@@ -4304,12 +4546,21 @@ function openMovieDetail(m) {
         openMovieDetail(m);
     };
 
+    /* 1.5.97 (P2-20): detailZusatzLaden ZUERST — seine get_vod_info-Anfrage
+       wird unten mitbenutzt statt pro Film zweimal gesendet. */
+    detailZusatzLaden(m);
+
     /* IMDb-/Trailer-Zusatzinfos aus der Provider-Quelle (get_vod_info) -
        abschaltbar in den Einstellungen */
     if (lsGet("imdbinfo", "ein") === "ein") {
         (function () {
-            var p2 = primaryProvider();
-            xtream(p2, "get_vod_info", { stream_id: m.stream_id }).then(function (antw) {
+            var mdTokenLokal = String(m.stream_id);
+            var versprechen = (state.__mdInfoP && state.__mdInfoP.id === mdTokenLokal)
+                ? state.__mdInfoP.p
+                : xtream(primaryProvider(), "get_vod_info", { vod_id: m.stream_id, stream_id: m.stream_id });
+            versprechen.then(function (antw) {
+                /* 1.5.97: Zurueck/Nachfolger geoeffnet? Nicht in entfernte Knoten schreiben. */
+                if (state.mdToken !== mdTokenLokal || state.currentView !== "view-movie-detail") return;
                 var box = document.getElementById("md-info");
                 var trailerKopf = document.getElementById("md-trailer");
                 var info = antw && antw.info ? antw.info : (antw && antw.movie_data ? antw.movie_data : null);
@@ -4340,11 +4591,11 @@ function openMovieDetail(m) {
         })();
     }
 
-    /* v1.5.64: immer laden - unabhaengig vom IMDb-Umschalter in den Einstellungen */
-    detailZusatzLaden(m);
-
+    var tmdbToken = String(m.stream_id);
     if (m.tmdb) {
         fetchTmdbMovie(m.tmdb).then(function (meta) {
+            /* 1.5.97 (P2-20): Ansicht gewechselt/Knoten weg? Gar nichts schreiben. */
+            if (state.mdToken !== tmdbToken || state.currentView !== "view-movie-detail") return;
             if (meta && meta.backdrop_path) {
                 var hero = document.getElementById("hero-img");
                 if (hero && meta.backdrop_path) hero.src = "https://image.tmdb.org/t/p/w1280" + meta.backdrop_path;
@@ -4366,20 +4617,25 @@ function openMovieDetail(m) {
                 }
                 if (meta.runtime) chips.push(meta.runtime + " Min");
                 (meta.genres || []).slice(0, 3).forEach(function (g) { chips.push(g.name || g); });
-                document.getElementById("md-desc").innerHTML =
+                var descEl = document.getElementById("md-desc");   /* 1.5.97: null-guard */
+                if (!descEl) return;
+                descEl.innerHTML =
                     (meta.tagline ? '<div class="tagline">' + esc(meta.tagline) + '</div>' : '') +
                     (chips.length ? '<div class="chips">' + chips.map(function (c) { return '<span class="chip">' + esc(c) + '</span>'; }).join("") + '</div>' : '') +
                     '<p>' + esc(meta.overview) + '</p>';
             } else {
-                document.getElementById("md-desc").textContent = "Keine Beschreibung zu diesem Titel gefunden.";
+                var descEl2 = document.getElementById("md-desc");
+                if (descEl2) descEl2.textContent = "Keine Beschreibung zu diesem Titel gefunden.";
             }
-        });
+        }).catch(function () {});   /* 1.5.97: kein unhandled rejection mehr */
     } else {
-        document.getElementById("md-desc").textContent = "Dieser Anbieter liefert keine Inhaltsbeschreibung für diesen Titel.";
+        var descStart = document.getElementById("md-desc");
+        if (descStart) descStart.textContent = "Dieser Anbieter liefert keine Inhaltsbeschreibung für diesen Titel.";
     }
 }
 
 function openSeriesDetail(serie) {
+    state.sdToken = String(serie.series_id);   /* 1.5.97 (P2-20) */
     show("view-series-detail");
     var el = document.getElementById("series-detail");
     el.innerHTML = '<div class="detail-layout">' +
@@ -4408,7 +4664,10 @@ function openSeriesDetail(serie) {
     var infos = (serie.__jf || lineSerieZu(serie))
         ? episodenBeiderQuellen(serie)
         : xtream(p, "get_series_info", { series_id: serie.series_id });
+    var sdTokenLokal = String(serie.series_id);
     infos.then(function (info) {
+        /* 1.5.97 (P2-20): nur schreiben, wenn diese Serie noch offen ist */
+        if (state.sdToken !== sdTokenLokal || state.currentView !== "view-series-detail") return;
         var episodes = (info && info.episodes) || {};
         if (info && info.ergaenzt) {
             var h = document.getElementById("sd-watch-hint");
@@ -4416,6 +4675,7 @@ function openSeriesDetail(serie) {
         }
         var seasonKeys = Object.keys(episodes).sort(function (a, b) { return (parseInt(a) || 0) - (parseInt(b) || 0); });
         var box = document.getElementById("sd-seasons");
+        if (!box) return;   /* 1.5.97: Detail-HTML ist von memCleanup schon geleert */
         box.innerHTML = "";
         seasonKeys.forEach(function (sk) {
             var season = document.createElement("div");
@@ -4441,7 +4701,11 @@ function openSeriesDetail(serie) {
             box.appendChild(season);
         });
     }).catch(function () {
-        document.getElementById("sd-seasons").innerHTML = '<div class="msg error">Episoden konnten nicht geladen werden.</div>';
+        /* 1.5.97 (P2-20): der alte Fehlerhandler warf selbst erneut, wenn
+           "sd-seasons" schon entfernt war — jetzt erst Token-, dann Null-Guard. */
+        if (state.sdToken !== sdTokenLokal || state.currentView !== "view-series-detail") return;
+        var boxF = document.getElementById("sd-seasons");
+        if (boxF) boxF.innerHTML = '<div class="msg error">Episoden konnten nicht geladen werden.</div>';
     });
 }
 
@@ -4488,8 +4752,13 @@ function renderEpg() {
 
     /* Sender-Map einmal bauen. Der alte Klick-Handler suchte bei JEDEM
        Klick linear durch alle 8017 Sender - bei 11.967 Sendungsbloecken. */
-    if (!state.streamMap || state.streamMap.__n !== state.channels.length) {
-        var m = { __n: state.channels.length };
+    /* 1.5.97 (P3-29): Leitungswechsel bei gleicher Senderzahl liess die alte
+       Map stehen — EPG-Klicks starteten dann den Sender der Vorleitung.
+       Cache-Key traegt jetzt die Provider-Identitaet. */
+    var smP = primaryProvider();
+    var smKey = state.channels.length + "|" + (smP ? ((smP.server_url || "") + "|" + smP.username) : "none");
+    if (!state.streamMap || state.streamMap.__k !== smKey) {
+        var m = { __k: smKey, __n: state.channels.length };
         for (var si = 0; si < state.channels.length; si++) {
             m[String(state.channels[si].stream_id)] = state.channels[si];
         }
@@ -4799,6 +5068,7 @@ function wdReconnect() {
     hls.loadSource(cb.url);
     hls.attachMedia(video);
     hls.on(Hls.Events.MANIFEST_PARSED, function () {
+        if (state.currentPlayback !== cb) return;   /* 1.5.97 (P2-5) */
         try { hls.startLoad(-1); } catch (e) {}
         video.play().catch(function () {});
     });
@@ -4832,14 +5102,48 @@ function playNativ(url, cb, video, aufHls) {
     video.src = url;
     try { video.load && video.load(); } catch (e) {}
     var p = video.play(); if (p && p.catch) p.catch(function () {});
-    if (!aufHls) return;
-    /* Wenn nativ in 12 s kein Bild kommt oder ein Fehler auftaucht,
-       steigen wir auf hls.js um - einmal pro Wiedergabe. */
+    /* 1.5.97 (P2-5): Fallback-Intervall und error-Listener ueberlebten
+       bisher stopPlayback() — das Wechseln startete hls.js samt Ton,
+       waehrend laengst Home gezeigt wurde, und ein altes Intervall konnte
+       eine frische Wiedergabe auf die alte URL umlenken. Alles haengt
+       jetzt an DIESSER Wiedergabe und ist ueber state.nativRaeumen loeschbar. */
     var erledigt = false;
     var t0 = Date.now();
+    function laeuftNoch() { return state.currentPlayback === cb; }
+    function raeumen() {
+        erledigt = true;
+        clearInterval(iv);
+        video.removeEventListener("error", fehlerFuer);
+        if (state.nativRaeumen === raeumen) state.nativRaeumen = null;
+    }
+    if (!aufHls) {
+        /* VOD nativ (mp4): frueher Schwarzbild ohne jede Rueckmeldung.
+           1.5.97 (P3-34): mindestens ein OSD-Hinweis, raeumbar via state. */
+        var osdFehler = function () {
+            if (!laeuftNoch()) return;
+            video.removeEventListener("error", osdFehler);
+            try {
+                showOsd(8000);
+                var sub = document.getElementById("osd-sub");
+                if (sub) sub.textContent = "⚠ Wiedergabe fehlgeschlagen — Format nicht unterstützt?";
+            } catch (e) {}
+            if (state.nativRaeumen === raeumenOhneIv) state.nativRaeumen = null;
+        };
+        video.addEventListener("error", osdFehler);
+        var raeumenOhneIv = function () {
+            video.removeEventListener("error", osdFehler);
+            if (state.nativRaeumen === raeumenOhneIv) state.nativRaeumen = null;
+        };
+        state.nativRaeumen = raeumenOhneIv;
+        return;
+    }
+    /* Wenn nativ in 12 s kein Bild kommt oder ein Fehler auftaucht,
+       steigen wir auf hls.js um - einmal pro Wiedergabe. */
     function wechsel() {
         if (erledigt) return;
         erledigt = true;
+        raeumen();
+        if (!laeuftNoch()) return;   /* 1.5.97: Nutzer ist laengst weg — nichts starten */
         video.pause();
         video.removeAttribute("src");
         try { video.load(); } catch (e) {}
@@ -4848,16 +5152,15 @@ function playNativ(url, cb, video, aufHls) {
     function fehlerFuer() { if (!erledigt && video.readyState < 2) wechsel(); }
     video.addEventListener("error", fehlerFuer);
     var iv = setInterval(function () {
-        if (erledigt) { clearInterval(iv); video.removeEventListener("error", fehlerFuer); return; }
+        if (erledigt || !laeuftNoch()) { raeumen(); return; }   /* 1.5.97: Stopp/Wechsel beendet das Intervall */
         if (video.readyState >= 2 || video.currentTime > 0.05) {
             /* nativ laeuft - Fallback bleibt aus */
-            erledigt = true;
-            clearInterval(iv);
-            video.removeEventListener("error", fehlerFuer);
+            raeumen();
             return;
         }
-        if (Date.now() - t0 > 12000) { clearInterval(iv); wechsel(); }
+        if (Date.now() - t0 > 12000) wechsel();
     }, 1000);
+    state.nativRaeumen = raeumen;
 }
 
 function playHlsJs(url, cb, video) {
@@ -4870,6 +5173,8 @@ function playHlsJs(url, cb, video) {
     hls.loadSource(url);
     hls.attachMedia(video);
     hls.on(Hls.Events.MANIFEST_PARSED, function () {
+        /* 1.5.97 (P2-5): Laengst gestoppt/umgeschaltet? Kein Ton ins Home. */
+        if (state.currentPlayback !== cb) return;
         /* Bild muss SOFORT kommen: startLoad(-1) laedt das letzte
            Segment der Playlist, statt vorne anzufangen und auf drei
            Segmente zu warten; zusaetzlich zieht startPosition:-1 in
@@ -4883,6 +5188,7 @@ function playHlsJs(url, cb, video) {
        zurueckgeholt - sonst laeuft der Puffer gegen abgelaufene
        Segmente und das Bild steht. */
     hls.on(Hls.Events.LEVEL_UPDATED, function (evt, data) {
+        if (state.currentPlayback !== cb) return;   /* 1.5.97 (P2-5) */
         if (cb.kind !== "live" || !data.details || !data.details.live) return;
         var ziel = hls.liveSyncPosition;
         if (ziel !== null && ziel !== undefined && video.currentTime < ziel - 12) {
@@ -4895,7 +5201,9 @@ function playHlsJs(url, cb, video) {
                 if (data.type === Hls.ErrorTypes.NETWORK_ERROR) { hls.startLoad(-1); }
                 else { hls.recoverMediaError(); }
             }
-            else { show("view-home"); }
+            /* 1.5.97 (P2-5): ohne stopPlayback() pufferte hls.js weiter —
+               der Ton lief im Hintergrund, obwohl Home gezeigt wurde. */
+            else { stopPlayback(); show("view-home"); }
         }
     });
 }
@@ -4918,10 +5226,25 @@ function startPlayback() {
     video.removeAttribute("src");
     try { video.load(); } catch (e) {}
 
+    /* 1.5.97 (P2-4): ontimeupdate/onended wurden nur fuer VOD gesetzt und
+       nie zurueckgenommen — nach VOD -> Live-TV schrieb der alte Handler die
+       Live-Position in den Resume-Key des alten Films, und derSeek-Listener
+       {once:true} seekte das NAechste Video auf die alte Position. Vor jeder
+       Wiedergabe alles Media-Setup der Vorgaengerin abraeumen. */
+    video.ontimeupdate = null;
+    video.onended = null;
+    if (state.seekDo) { try { video.removeEventListener("loadedmetadata", state.seekDo); } catch (e) {} state.seekDo = null; }
+    if (state.nativRaeumen) { try { state.nativRaeumen(); } catch (e) {} state.nativRaeumen = null; }
+
     var url = cb.url;
 
     if (cb.kind === "vod" && cb.startPosMs > 0) {
-        var doSeek = function () { video.currentTime = cb.startPosMs / 1000; };
+        var doSeek = function () {
+            state.seekDo = null;
+            if (state.currentPlayback !== cb) return;   /* 1.5.97: Spaetling nicht aufs neue Video lassen */
+            video.currentTime = cb.startPosMs / 1000;
+        };
+        state.seekDo = doSeek;
         video.addEventListener("loadedmetadata", doSeek, { once: true });
     }
 
@@ -4940,10 +5263,15 @@ function startPlayback() {
     }
 
     if (cb.kind === "vod") {
+        var letzterResumeSchrieb = 0;   /* 1.5.97 (P2-21): nicht mehr 4x/s die ganze Map */
         video.ontimeupdate = function () {
             if (video.currentTime > 5) {
                 state.resume[cb.channelId] = Math.floor(video.currentTime * 1000);
-                lsSet(profileScope("resume"), state.resume);
+                var jetztR = Date.now();
+                if (jetztR - letzterResumeSchrieb >= 5000) {
+                    letzterResumeSchrieb = jetztR;
+                    lsSet(profileScope("resume"), state.resume);
+                }
             }
             /* Abspann-Rueckfrage: 5 s vor Schluss fragen, statt stumm zur
                naechsten Folge zu springen. Zurueck-Taste bricht ab. */
@@ -4963,15 +5291,13 @@ function startPlayback() {
 
     var osd = document.getElementById("osd");
     if (osd) osd.classList.remove("hidden");
-    /* 1.5.76: OSD beim Senderwechsel/Start einblenden, sobald das erste Videobild laeuft */
-    var video = document.getElementById("video");
-    if (video) {
-        var videoStartOsd = function () {
-            showOsd(5000);
-        };
-        video.addEventListener("playing", videoStartOsd, { once: true });
-        video.addEventListener("loadedmetadata", videoStartOsd, { once: true });
-    }
+    /* 1.5.76: OSD beim Senderwechsel/Start einblenden, sobald das erste Videobild laeuft
+       (1.5.97, P3-22: die zweite "var video"-Deklaration war ueberfluessig) */
+    var videoStartOsd = function () {
+        showOsd(5000);
+    };
+    video.addEventListener("playing", videoStartOsd, { once: true });
+    video.addEventListener("loadedmetadata", videoStartOsd, { once: true });
     showOsd(5000);
     state.creditsShown = false;
     if (cb.kind === "live") startWatchdog(); else stopWatchdog();
@@ -5381,7 +5707,11 @@ function pvStart(sid) {
     document.getElementById("pv-title").textContent = ch.name || "";
     document.getElementById("pv-epg").textContent = "Vorschau wird vorbereitet…";
     document.getElementById("pv-progress").style.width = "0%";
-    v.src = ch.__demoUrl || liveUrl(ch.stream_id, primaryProvider());
+    /* 1.5.97 (P2-13): liveUrl erwartet einen Provider-INDEX, bekam aber das
+       Provider-OBJEKT -> list[object]=undefined -> immer Leitung 0. Bei
+       aktiver zweiter Leitung lud die Vorschau ins Leere (403) und schaltete
+       sich nach 3 Fehlern fuer die Sitzung ab. */
+    v.src = ch.__demoUrl || liveUrl(ch.stream_id, ch.__pi || activeLineIdx());
     v.muted = true;
     var p = v.play(); if (p && p.catch) p.catch(function () {});
     var t0 = Date.now();
@@ -5710,7 +6040,11 @@ function openTrailer(ytId, zurueckTab) {
         frame.src = "";
         show(state.trailerFrom);
     };
-    document.getElementById("trailer-hint").textContent = "Bild bleibt dunkel? Zurück drücken — QR-Code zum Handy!";
+    /* 1.5.97 (P1-1): index.html lieferte fuer den Hinweis nur die KLASSE
+       "trailer-hint", keine ID — getElementById gab null und jedes
+       Trailer-Öffnen warf einen TypeError. Selektor-Fallback + Guard. */
+    var hint = document.getElementById("trailer-hint") || document.querySelector(".trailer-hint");
+    if (hint) hint.textContent = "Bild bleibt dunkel? Zurück drücken — QR-Code zum Handy!";
 }
 
 /* =====================================================================
@@ -5724,9 +6058,11 @@ function activateTab(tab) {
         document.getElementById("pane-" + p).classList.toggle("hidden", p !== tab);
     });
     pvStop();
-    if (typeof movieRowPreviewStop === "function") movieRowPreviewStop();
     state.tab = tab;
     if (tab === "cam") renderCamGrid();
+    /* Zurueck aus dem Live-Player: die Senderliste wird andernfalls
+       manchmal nicht neu aufgebaut, weil ihr Pane nur umgeschaltet war. */
+    if (tab === "live") renderLiveChannels();
     if (typeof tabsAnpassen === "function") setTimeout(tabsAnpassen, 0);
     /* WICHTIG: state.vodMovies startet als [] - und ![] ist in JS false.
        Die Bedingung "!state.vodMovies" war deshalb nie erfuellt und
@@ -5805,45 +6141,24 @@ function qrwebHinweis(txt) {
     if (pm) pm.textContent = txt || "";
 }
 
-/* LAN-Adresse des TVs über die luna-Connection-API.
-   WICHTIG: webOSTV.js ist in diesem Paket NICHT geladen; deshalb lief
-   die bisherige Abfrage immer ins Leere („Keine Netzwerkadresse“).
-   Fallback ist der native PalmServiceBridge, den webOS immer bereitstellt. */
+/* LAN-Adresse des TVs über die luna-Connection-API. */
 function qrwebIp(cb) {
     if (state.qrIp) { cb(state.qrIp); return; }
     var fertig = false;
     function ja(ip) { if (fertig) return; fertig = true; if (ip) state.qrIp = ip; cb(ip || ""); }
-    function ausJson(txt) {
-        try {
-            var r = JSON.parse(txt || "{}");
-            var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
-            ja(w.ipAddress || f.ipAddress || "");
-        } catch (e) { ja(""); }
-    }
-    var timer = setTimeout(function () { ja(""); }, 4500);
-    function fertigJa(ip) { clearTimeout(timer); ja(ip); }
     try {
-        if (window.webOS && window.webOS.service &&
-            typeof window.webOS.service.request === "function") {
-            window.webOS.service.request("luna://com.webos.service.connectionmanager", {
-                method: "getStatus", parameters: {}, timeout: 4000,
-                onSuccess: function (r) {
-                    var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
-                    fertigJa(w.ipAddress || f.ipAddress || "");
-                },
-                onFailure: function () { fertigJa(""); },
-                onComplete: function () {}
-            });
-            return;
-        }
-        if (typeof window.PalmServiceBridge === "function") {
-            var bridge = new window.PalmServiceBridge();
-            bridge.onservicecallback = function (msg) { ausJson(msg); };
-            bridge.call("luna://com.webos.service.connectionmanager/getStatus", "{}");
-            return;
-        }
-        fertigJa("");
-    } catch (e) { fertigJa(""); }
+        var req = (window.webOS && window.webOS.service && window.webOS.service.request) || null;
+        if (!req) { ja(""); return; }
+        req("luna://com.webos.service.connectionmanager", {
+            method: "getStatus", parameters: {}, timeout: 4000,
+            onSuccess: function (r) {
+                var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
+                ja(w.ipAddress || f.ipAddress || "");
+            },
+            onFailure: function () { ja(""); },
+            onComplete: function () {}
+        });
+    } catch (e) { ja(""); }
 }
 
 /* QR als HTML-Tabelle — genau der Weg, den auch die Kopplungsseite nutzt. */
@@ -5929,12 +6244,18 @@ function qrwebUebernehmen(d) {
     }
     if (d.ziel === "epg" && d.epg) {
         lsSet("epgurl", d.epg);
-        qrwebHinweis("EPG-Adresse gespeichert");
+        /* 1.5.97 (P2-14): epgurl ist jetzt bevorzugte Quelle in loadXmltv —
+           also sofort neu laden statt nur "gespeichert" melden. */
+        qrwebHinweis("EPG-Adresse übernommen — Programm wird geladen");
+        try { loadXmltv().catch(function () {}); } catch (e) {}
         return;
     }
     if (d.ziel === "playlist" && d.url) {
         lsSet("m3uurl", d.url);
-        qrwebHinweis("Playlist-Adresse übernommen — Einstellungen → Leitung");
+        var parsbar = !!xtreamAusUrl(d.url);
+        qrwebHinweis(parsbar
+            ? "Playlist-Adresse gespeichert — greift beim Koppeln, falls das Panel leer ist"
+            : "Playlist gespeichert — kein Xtream-Zugang (host/user/pass) erkennbar");
         return;
     }
     if (d.ziel === "text" && d.text) {
@@ -6012,11 +6333,6 @@ function renderSettings() {
     if (mvEl) {
         mvEl.textContent = filmansichtPreview() ? "Vorschau Style" : "Coverwand";
         mvEl.style.color = "#FFC94D";
-    }
-    var plEl = document.getElementById("panel-login-status");
-    if (plEl) {
-        plEl.textContent = (state.providers && state.providers.length) ? "verbunden" : "nicht verbunden";
-        plEl.style.color = (state.providers && state.providers.length) ? "#6FCF9F" : "#8FA3C8";
     }
     if (typeof renderPanelLogin === "function") renderPanelLogin();
     var nuEl = document.getElementById("num-status");
@@ -6268,13 +6584,20 @@ function memGuardStart() {
  *  lautlos neu gezeichnet (Fokus und Scrollposition bleiben erhalten).
  * ===================================================================== */
 
+var _idbOffen = null;
 function idbKasse() {
-    return new Promise(function (res, rej) {
+    /* 1.5.97 (P2-11): vorher oeffnete JEDER Cache-Zugriff eine eigene
+       IDBDatabase-Connection — Verbindungen sammelten sich an (Speicher,
+       Blockade von Version-Upgrades). Eine einzige, faul geoeffnete. */
+    if (_idbOffen) return _idbOffen;
+    _idbOffen = new Promise(function (res, rej) {
         var rq = indexedDB.open("smartys-cache", 1);
         rq.onupgradeneeded = function () { rq.result.createObjectStore("kv"); };
         rq.onsuccess = function () { res(rq.result); };
-        rq.onerror = function () { rej(rq.error); };
+        rq.onerror = function () { _idbOffen = null; rej(rq.error); };
+        rq.onblocked = function () { _idbOffen = null; rej(new Error("idb blocked")); };
     });
+    return _idbOffen;
 }
 function idbSet(key, wert) {
     return idbKasse().then(function (db) {
@@ -6344,6 +6667,9 @@ var zapVor = { timer: null, xhr: null, sid: null };
 function zapPrefetchAbort() {
     if (zapVor.timer) { clearTimeout(zapVor.timer); zapVor.timer = null; }
     if (zapVor.xhr) { try { zapVor.xhr.abort(); } catch (e) {} zapVor.xhr = null; }
+    /* 1.5.97 (P3-33): ohne Reset blieb zapVor.sid am abgebrochenen Sender
+       haengen — erneutes Hovern desselben Senders prefetchte nie wieder. */
+    zapVor.sid = null;
 }
 
 function zapPrefetch(sid) {
@@ -6414,23 +6740,18 @@ function init() {
     /* Identität EINMAL asynchron ermitteln (Plattform-APIs) — der komplette
      * App-Start (startFlow und damit alle Views) hängt daran, damit Pairing-
      * Anzeige/QR und die AAD-gebundene Entschlüsselung nie eine leere ID sehen. */
+    /* 1.5.97 (P3-22): i18nErkennen existierte nirgends — die
+       Browser-Spracherkennung lief damit immer auf "de" zurueck.
+       Funktion steht jetzt in i18n.js. */
     state.lang = lsGet("lang", "") || (typeof i18nErkennen === "function" ? i18nErkennen() : "de");
     try { document.documentElement.setAttribute("lang", state.lang); } catch (e) {}
     if (typeof i18nApply === "function") setTimeout(i18nApply, 30);
     ensureIdentity().then(function () {
         startFlow();
-        /* Jellyfin-Auto-Reconnect: wenn Token weg (z.B. harter Neustart),
-           mit gesicherten Zugangsdaten leise neu anmelden. */
-        setTimeout(function () {
-            try {
-                if (jfToken()) return;
-                var base = jfBase();
-                var user = lsGet("jfauto_user", "") || lsGet("jfname", "");
-                var pw = lsGet("jfauto_pw", "");
-                if (!base || !user || !pw) return;
-                jfAnmelden(base, user, pw).catch(function () {});
-            } catch (e) {}
-        }, 2500);
+        /* 1.5.97 (P2-15): der stille Passwort-Reconnect ist entfallen — er
+           setzte die Klartext-Persistenz des Passworts voraus. Der Token
+           uebersteht App-Neustarts; geht er verloren (Logout am Server),
+           meldet der Nutzer ueber die Jellyfin-Seite neu an. */
     });
 
     document.getElementById("btn-pair").onclick = doPair;
@@ -6563,20 +6884,6 @@ function init() {
         movieRowPreviewStop();
         if (state.tab === "movies") renderMovies();
         renderSettings();
-    };
-    var __plB = document.getElementById("btn-panel-login");
-    if (__plB) __plB.onclick = function () {
-        var p = document.getElementById("panel-login-panel");
-        if (!p) return;
-        p.classList.toggle("hidden");
-        if (!p.classList.contains("hidden")) renderPanelLogin();
-    };
-    var __plC = document.getElementById("btn-panel-close");
-    if (__plC) __plC.onclick = function () {
-        var p = document.getElementById("panel-login-panel");
-        if (p) p.classList.add("hidden");
-        var b = document.getElementById("btn-panel-login");
-        if (b) fokusSetzen(b);
     };
     var __plR = document.getElementById("btn-panel-reload");
     if (__plR) __plR.onclick = function () {
@@ -6779,6 +7086,23 @@ function init() {
     if (__camClose) __camClose.onclick = closeCam;
     if (typeof tabsAnpassen === "function") setTimeout(tabsAnpassen, 300);
 
+    /* PalmSystem.platformBack() zeigt ab webOS 6 die native Abfrage
+       "App beenden?". Ohne dieses Flag in appinfo.json wuerde webOS Back
+       schon vor dem JavaScript behandeln und die App sofort verlassen. */
+    function qwenPlatformBack() {
+        try {
+            if (window.PalmSystem && typeof PalmSystem.platformBack === "function") {
+                PalmSystem.platformBack();
+                return true;
+            }
+            if (window.webOS && typeof webOS.platformBack === "function") {
+                webOS.platformBack();
+                return true;
+            }
+        } catch (e) {}
+        return false;
+    }
+
     // webOS-Fernbedienung: Back-Taste (10009/461/27) — Overlay wird zuerst geschlossen
     document.addEventListener("keydown", function (e) {
         var isBack = e.keyCode === 10009 || e.keyCode === 461 || e.keyCode === 27 ||
@@ -6817,7 +7141,16 @@ function init() {
                 e.preventDefault();
                 return;
             }
-            if (state.currentView === "view-player") { stopPlayback(); show("view-home"); e.preventDefault(); }
+            if (state.currentView === "view-player") {
+                var __backTab = state.tab === "movies" ? "movies"
+                    : state.tab === "series" ? "series" : "live";
+                stopPlayback();
+                show("view-home");
+                /* Der Zurueck-Knopf im Stream fuehrt in die Senderliste,
+                   nicht aus der App heraus. */
+                activateTab(__backTab);
+                e.preventDefault();
+            }
             else if (state.currentView === "view-trailer") {
                 document.getElementById("trailer-frame").src = "";
                 show(state.trailerFrom || "view-home");
@@ -6827,13 +7160,24 @@ function init() {
             else if (state.currentView === "view-movie-detail" || state.currentView === "view-series-detail" || state.currentView === "view-settings") {
                 show("view-home"); e.preventDefault();
             }
+            else if (state.currentView === "view-home") {
+                /* Auf der obersten Listen-Ebene kommt die native LG-Abfrage
+                   "App beenden?". Ein normales preventDefault ohne
+                   platformBack() wuerde das Beenden dauerhaft verhindern. */
+                qwenPlatformBack();
+                e.preventDefault();
+            }
         }
     });
 
     // Menu-Taste (LG: 275 / webOS: 10248) → Verwaltuns-Overlay
+    /* 1.5.97 (P3-36): e.key === "Unidentified" war dabei — viele
+       webOS-Fernbedienungstasten (auch Lautstaerke/Programme) liefern
+       "Unidentified" bei keyCode 0, das Overlay oeffnete sich bei
+       wildfremden Tasten. Jetzt nur noch konkrete Menu-/Settings-Codes. */
     document.addEventListener("keydown", function (e) {
         if (e.keyCode === 275 || e.keyCode === 10248 || e.keyCode === 1536 ||
-            e.key === "ContextMenu" || e.key === "Unidentified" ||
+            e.key === "ContextMenu" ||
             e.key === "Info" || e.key === "Settings") {
             var ok = false;
             try { ok = onMenuKey(); } catch (err) { ok = false; }
@@ -6964,6 +7308,10 @@ function init() {
             fokusSetzen(ml0[zi0]);
             return true;
         }
+        /* 1.5.97 (P1-2b): das 3x4-PIN-Pad war in keine Navigation
+           eingebunden — Bedienung nur mit Magic-Remote. geoNav uibernimmt
+           das Pad geometrisch (inkl. ✔-Zeile). */
+        if (state.currentView === "view-pin") return geoNav("#pin-pad", delta < 0 ? 38 : 40);
         if (state.currentView === "view-groups") return navGrp(delta);
         if (state.currentView === "view-settings") return navSettings(delta);   /* 1.5.6 */
         if (state.currentView === "view-movie-detail" || state.currentView === "view-series-detail")
@@ -6987,7 +7335,7 @@ function init() {
                 : (state.tab === "cam") ? "cam"
                 : (state.tab === "live" || !state.tab) ? "cats" : "vcats";
             var l0 = fokusListe(ziel0);
-            if (l0.length) { fokusSetzen(delta < 0 && gruppe0 === "topbar" ? l0[0] : l0[0]); return true; }
+            if (l0.length) { fokusSetzen(l0[0]); return true; }   /* 1.5.97 (P3-22): Ternary mit identischen Zweigen */
             return true;
         }
         if (gruppe0 === "chans") return navChans(delta);
@@ -7110,6 +7458,7 @@ function init() {
     }
 
     window.navHorizontal = function (delta) {
+        if (state.currentView === "view-pin") return geoNav("#pin-pad", delta < 0 ? 37 : 39);   /* 1.5.97 (P1-2b) */
         var gruppe0 = fokusGruppe(document.activeElement);
         if (gruppe0 === "epg") return navEpg(delta, false);
         if (gruppe0 === "cam") return geoNav("#pane-cam", delta < 0 ? 37 : 39);
@@ -7172,7 +7521,8 @@ function init() {
             return true;
         }
         if (state.currentView === "view-settings") return true;
-        if (state.currentView === "view-movie-detail" || state.currentView === "view-series-detail") return true;   /* 1.5.9 */
+        /* 1.5.97 (P3-22): der 1.5.9-Detail-Zweig hier war unerreichbar —
+           oben (1.5.12) wird dieselbe Bedingung schon abgefangen. */
         if (gruppe0 === "grid") return navGrid(state.tab === "series" ? "series" : "movies", delta, false);
         var el = document.activeElement;
         var gruppe = fokusGruppe(el);
@@ -7396,8 +7746,7 @@ function init() {
            aus Einstellungen bzw. Zeiger-Langpress. */
         if (el.closest && el.closest("#menu-body")) { el.click(); return; }
         if (el.classList.contains("cat")) {
-            /* 1.5.99: kein Menue mehr per gehaltenem OK in der normalen
-               Ansicht — nur noch ueber Einstellungen/MENU. */
+            if (e.repeat) { katMenueVonEl(el); return; }
             e.preventDefault();
             e.stopPropagation();
             el.click();
@@ -7408,11 +7757,32 @@ function init() {
             el.click();
         }
     });
-    /* 1.5.99: Der Zeiger-Langdruck auf einer Gruppe ist ENTFERNT.
-       Auf dem LG loeste die Maus-/Zeigerfunktion der Fernbedienung beim
-       Halten staendig das Kategorie-Menue (mit Sortierung) aus, obwohl
-       Sortieren nur in den Einstellungen erlaubt ist. Kategorie-Verwaltung
-       gibt es weiterhin bewusst ueber MENU bzw. die Einstellungen. */
+    /* Pointer-Variante: Zeiger 550 ms auf einer Gruppe halten = Menue;
+       der dann folgende Klick wird unterdrueckt (__lpFlag). */
+    document.addEventListener("pointerdown", function (ev) {
+        if (state.currentView !== "view-home") return;
+        var c = ev.target && ev.target.closest ? ev.target.closest(".cat") : null;
+        if (!c) return;
+        window.__lpKat = c;
+        window.__lpTimer = setTimeout(function () {
+            window.__lpFlag = true;
+            katMenueVonEl(window.__lpKat);
+            setTimeout(function () { window.__lpFlag = false; }, 400);
+        }, 550);
+    }, true);
+    function lpAbbrechen() {
+        clearTimeout(window.__lpTimer);
+        /* Nach einem Longpress den folgenden Klick abfangen: das Flag
+           bleibt bis kurz nach dem pointerup-Click stehen. */
+        if (window.__lpFlag) {
+            setTimeout(function () { window.__lpFlag = false; }, 350);
+        }
+    }
+    document.addEventListener("pointerup", lpAbbrechen, true);
+    document.addEventListener("pointercancel", lpAbbrechen, true);
+    document.addEventListener("pointermove", function (ev) {
+        if (ev.movementX || ev.movementY) lpAbbrechen();
+    }, true);
 
     /* Gruppen-Untermenue von einem Kategorie-Element aus oeffnen
        (live: data-cat-id in #live-categories; filme/serien: data-mcat-id /
@@ -7470,6 +7840,9 @@ function init() {
 function stopPlayback() {
     stopWatchdog();
     osdZu();
+    /* 1.5.97 (P2-4/5): Media-Handler und Fallback-Setup der alten
+       Wiedergabe abraeumen — sonst schreiben sie in die naechste hinein. */
+    if (state.nativRaeumen) { try { state.nativRaeumen(); } catch (e) {} state.nativRaeumen = null; }
     state.queue = [];
     state.queueIdx = -1;
     state.creditsShown = false;
@@ -7477,6 +7850,14 @@ function stopPlayback() {
     if (hint) hint.classList.add("hidden");
     if (state.hls) { try { state.hls.destroy(); } catch (e) {} state.hls = null; }
     var video = document.getElementById("video");
+    video.ontimeupdate = null;
+    video.onended = null;
+    if (state.seekDo) { try { video.removeEventListener("loadedmetadata", state.seekDo); } catch (e) {} state.seekDo = null; }
+    if (state.currentPlayback && state.currentPlayback.kind === "vod" && video.currentTime > 5) {
+        /* 1.5.97 (P2-21): Resumeschreibeu sind gedrosselt — letzter Stand bei Exit */
+        state.resume[state.currentPlayback.channelId] = Math.floor(video.currentTime * 1000);
+        lsSet(profileScope("resume"), state.resume);
+    }
     video.pause();
     video.removeAttribute("src");
     video.load();
