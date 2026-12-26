@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.6.6";
+var APP_VERSION = "1.6.12";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -1740,9 +1740,21 @@ function jfVodLaden() {
                 rating_5based: it.CommunityRating ? (it.CommunityRating / 2) : 0
             };
         });
+        /* NICHT ersetzen — Jellyfin vorn, Line hinten (wie in der Tizen-Fassung
+           seit v1.5.188). Vorher ueberschrieb ein spaeterer Lauf die andere
+           Quelle, sodass am Ende nur noch Jellyfin uebrig blieb. */
+        function mischen(alt, neu, key) {
+            var da = {};
+            (neu || []).forEach(function (x) { da[String(x[key])] = true; });
+            var out = (neu || []).slice();
+            (alt || []).forEach(function (x) { if (!da[String(x[key])]) out.push(x); });
+            return out;
+        }
+        var lineFilme = (state.vodMovies || []).filter(function (m) { return !m.__jf; });
+        var lineCats = (state.vodCategories || []).filter(function (c) { return String(c.category_id).indexOf("jf-") !== 0; });
         if (filme.length) {
-            state.vodMovies = filme;
-            state.vodCategories = [{ category_id: "jf-filme", category_name: "Jellyfin" }];
+            state.vodMovies = mischen(lineFilme, filme, "stream_id");
+            state.vodCategories = [{ category_id: "jf-filme", category_name: "Jellyfin" }].concat(lineCats);
         }
         var lineSerien = lineSerienMerken();
         if (serien.length && lineSerien.length) {
@@ -1753,8 +1765,9 @@ function jfVodLaden() {
             });
         }
         if (serien.length) {
+            var lineSerCats = (state.seriesCategories || []).filter(function (c) { return String(c.category_id).indexOf("jf-") !== 0; });
             state.seriesShows = serien;
-            state.seriesCategories = [{ category_id: "jf-serien", category_name: "Jellyfin" }];
+            state.seriesCategories = [{ category_id: "jf-serien", category_name: "Jellyfin" }].concat(lineSerCats);
         }
         if (typeof tabsAnpassen === "function") tabsAnpassen();
         if (typeof renderMovies === "function" && state.currentView === "view-home") renderMovies();
@@ -2160,10 +2173,23 @@ function jfAnzeigen() {
     var panel = document.getElementById("jf-panel");
     if (!panel) return;
     panel.classList.remove("hidden");
+    /* Das Panel lag bisher unter dem Bildrand: der Klick auf "Anmelden" sah
+       aus, als passiere nichts. Deshalb in den sichtbaren Bereich holen. */
+    setTimeout(function () {
+        try {
+            if (panel.scrollIntoView) panel.scrollIntoView({ block: "center" });
+        } catch (e) {
+            try {
+                var v = document.getElementById("view-settings");
+                if (v) v.scrollTop = Math.max(0, panel.offsetTop - 120);
+            } catch (e2) {}
+        }
+    }, 30);
     var s = document.getElementById("jf-server"), u = document.getElementById("jf-user"), i = document.getElementById("jf-info");
     if (s) s.textContent = jfBase() ? jfBase().replace(/^https?:\/\//, "") : "—";
     if (u) u.textContent = lsGet("jfname", "") || "—";
     if (i) i.textContent = jfToken() ? "angemeldet" : "nicht angemeldet";
+    if (typeof jfQrAnzeigen === "function") jfQrAnzeigen();
     if (jfToken()) {
         jfBibliotheken().then(function (bibs) {
             var filme = bibs.filter(function (b) { return b.CollectionType === "movies"; });
@@ -2171,6 +2197,35 @@ function jfAnzeigen() {
             if (i) i.textContent = "angemeldet · " + filme.length + " Film-Bibliothek(e), " + serien.length + " Serien-Bibliothek(e)";
         }).catch(function (e) { if (i) i.textContent = "angemeldet, Bibliotheken: " + e.message; });
     }
+}
+
+/* QR fuer die Jellyfin-Zugangsdaten direkt im Jellyfin-Panel (die Handy-Seite
+   laeuft auf dem TV unter :8080, siehe qrweb/server.js). */
+function jfQrAnzeigen() {
+    var box = document.getElementById("jf-qr-box");
+    var urlEl = document.getElementById("jf-qr-url");
+    var hin = document.getElementById("jf-qr-hinweis");
+    if (!box) return;
+    box.style.display = "none";
+    box.innerHTML = "";
+    if (jfToken()) {
+        if (hin) hin.textContent = "";
+        if (urlEl) urlEl.textContent = "";
+        return;
+    }
+    if (hin) hin.textContent = "Am Handy \u00f6ffnen und Benutzer + Passwort eingeben:";
+    if (!qrwebEin()) { lsSet("qrweb", "ein"); }
+    qrwebPoll();
+    qrwebIp(function (ip) {
+        if (!ip) {
+            if (urlEl) urlEl.textContent = "Keine Netzwerkadresse \u2014 Server l\u00e4uft nur im Heimnetz";
+            return;
+        }
+        var u = "http://" + ip + ":8080/";
+        if (urlEl) urlEl.textContent = u;
+        box.style.display = "inline-block";
+        qrwebQr(u, box);
+    });
 }
 
 function jfSuchenUndZeigen() {
@@ -3286,12 +3341,15 @@ function loadAll(hintergrund) {
 function loadVod() {
     var p = primaryProvider();
     return xtream(p, "get_vod_categories").then(function (cats) {
-        state.vodCategories = cats || [];
+        /* Jellyfin-Eintraege bleiben stehen, auch wenn die Line nachladet. */
+        var jfCats = (state.vodCategories || []).filter(function (c) { return String(c.category_id).indexOf("jf-") === 0; });
+        state.vodCategories = jfCats.concat(cats || []);
         var catNames = {};
         state.vodCategories.forEach(function (c) { catNames[c.category_id] = c.category_name; });
         return xtream(p, "get_vod_streams").then(function (movies) {
             (movies || []).forEach(function (m) { m.categoryName = catNames[m.category_id] || ""; });
-            state.vodMovies = movies || [];
+            var jfFilme = (state.vodMovies || []).filter(function (m) { return m.__jf; });
+            state.vodMovies = jfFilme.concat(movies || []);
             if (typeof tabsAnpassen === "function") setTimeout(tabsAnpassen, 0);
         });
     });
@@ -3299,12 +3357,14 @@ function loadVod() {
 function loadSeries() {
     var p = primaryProvider();
     return xtream(p, "get_series_categories").then(function (cats) {
-        state.seriesCategories = cats || [];
+        var jfCats = (state.seriesCategories || []).filter(function (c) { return String(c.category_id).indexOf("jf-") === 0; });
+        state.seriesCategories = jfCats.concat(cats || []);
         var catNames = {};
         state.seriesCategories.forEach(function (c) { catNames[c.category_id] = c.category_name; });
         return xtream(p, "get_series").then(function (shows) {
             (shows || []).forEach(function (s) { s.categoryName = catNames[s.category_id] || ""; });
-            state.seriesShows = shows || [];
+            var jfSerien = (state.seriesShows || []).filter(function (s) { return s.__jf; });
+            state.seriesShows = jfSerien.concat(shows || []);
         });
     });
 }
@@ -6059,16 +6119,35 @@ function activateTab(tab) {
     });
     pvStop();
     state.tab = tab;
-    if (tab === "cam") renderCamGrid();
+    if (tab === "cam") {
+        renderCamGrid();
+        if (camListe().length === 0 && camServerUrl() && typeof camServerLaden === "function") {
+            camServerLaden().then(function () { renderCamGrid(); if (typeof tabsAnpassen === "function") tabsAnpassen(); });
+        }
+    }
     /* Zurueck aus dem Live-Player: die Senderliste wird andernfalls
        manchmal nicht neu aufgebaut, weil ihr Pane nur umgeschaltet war. */
     if (tab === "live") renderLiveChannels();
     if (typeof tabsAnpassen === "function") setTimeout(tabsAnpassen, 0);
+    /* Jellyfin-Daten holen, sobald der Reiter geoeffnet wird: jfVodLaden()
+       lief bisher nur nach der Anmeldung und im Demo-Start — nach jedem
+       Neustart der App blieben Filme und Serien leer. */
+    if ((tab === "movies" || tab === "series") && jfToken() && !state.jfNachladen) {
+        var hatJfF = (state.vodMovies || []).some(function (m) { return m.__jf; });
+        var hatJfS = (state.seriesShows || []).some(function (s2) { return s2.__jf; });
+        if ((tab === "movies" && !hatJfF) || (tab === "series" && !hatJfS)) {
+            state.jfNachladen = true;
+            jfVodLaden().then(function () { state.jfNachladen = false; });
+        }
+    }
     /* WICHTIG: state.vodMovies startet als [] - und ![] ist in JS false.
        Die Bedingung "!state.vodMovies" war deshalb nie erfuellt und
        loadVod() wurde beim Tab-Wechsel NIE gerufen: Filme und Serien
        blieben auf dem Fernseher dauerhaft leer. Auf Laenge pruefen. */
-    if (tab === "movies" && (!state.vodMovies || state.vodMovies.length === 0) && !state.vodLoading) {
+    /* Ob die LINE-Filme schon da sind — Jellyfin allein zaehlt nicht, sonst
+       laedt die Line nie nach, sobald Jellyfin-Filme im Speicher stehen. */
+    var hatLineFilme = (state.vodMovies || []).some(function (m) { return !m.__jf; });
+    if (tab === "movies" && !hatLineFilme && !state.vodLoading) {
         state.vodLoading = true;
         document.getElementById("movies-count").textContent = "Filme werden geladen…";
         loadVod().then(function () {
@@ -6078,17 +6157,20 @@ function activateTab(tab) {
             state.vodLoading = false;
             document.getElementById("movies-count").textContent = "Fehler: " + e.message;
         });
+    } else if (tab === "movies") {
+        renderMovies();
     }
     if (tab === "watch") {
         /* Merken braucht unter Umstaenden die VOD-Daten (Poster-Feinsicht) */
-        if ((!state.vodMovies || state.vodMovies.length === 0) && !state.vodLoading) {
+        if (!hatLineFilme && !state.vodLoading) {
             state.vodLoading = true;
             loadVod().then(function () { state.vodLoading = false; if (state.tab === "watch") renderWatch(); })
                 .catch(function () { state.vodLoading = false; if (state.tab === "watch") renderWatch(); });
         }
         renderWatch();
     }
-    if (tab === "series" && (!state.seriesShows || state.seriesShows.length === 0) && !state.seriesLoading) {
+    var hatLineSerien = (state.seriesShows || []).some(function (s2) { return !s2.__jf; });
+    if (tab === "series" && !hatLineSerien && !state.seriesLoading) {
         state.seriesLoading = true;
         document.getElementById("series-count").textContent = "Serien werden geladen…";
         loadSeries().then(function () {
@@ -6099,6 +6181,8 @@ function activateTab(tab) {
             var el2 = document.getElementById("series-count");
             if (el2) el2.textContent = "Fehler: " + e.message;
         });
+    } else if (tab === "series") {
+        renderSeries();
     }
     if (tab === "epg") {
         if (state.xmltv) { renderEpg(); }
@@ -6141,24 +6225,66 @@ function qrwebHinweis(txt) {
     if (pm) pm.textContent = txt || "";
 }
 
-/* LAN-Adresse des TVs über die luna-Connection-API. */
+/* LAN-Adresse des TVs ueber die luna-Connection-API.
+   webOSTV.js ist im Paket nicht geladen -> window.webOS.service.request fehlt,
+   deshalb zusaetzlich ueber die native Bruecke (PalmServiceBridge) fragen.
+   Genau EIN Callback: erst nach dem Parsen, sonst meldet die Funktion immer leer. */
 function qrwebIp(cb) {
     if (state.qrIp) { cb(state.qrIp); return; }
     var fertig = false;
     function ja(ip) { if (fertig) return; fertig = true; if (ip) state.qrIp = ip; cb(ip || ""); }
+    /* Letzte Reserve, wenn luna nicht antwortet (die App-Sandbox laesst den
+       Aufruf ohne Appinfo-Berechtigung stumm verpuffen): die eigene LAN-Adresse
+       steht in einem WebRTC-Host-Kandidaten, ganz ohne Server. */
+    function ueberWebrtc() {
+        try {
+            if (typeof RTCPeerConnection !== "function") { ja(""); return; }
+            var pc = new RTCPeerConnection({ iceServers: [] });
+            var raus = false;
+            pc.onicecandidate = function (e) {
+                if (raus) return;
+                var c = (e && e.candidate && e.candidate.candidate) || "";
+                var m = /([0-9]{1,3}(?:\.[0-9]{1,3}){3})/.exec(c);
+                if (m && m[1] !== "0.0.0.0") {
+                    raus = true;
+                    try { pc.close(); } catch (e2) {}
+                    ja(m[1]);
+                }
+            };
+            try { pc.createDataChannel("q"); } catch (e0) {}
+            pc.createOffer().then(function (o) { try { pc.setLocalDescription(o); } catch (e1) {} }).catch(function () {});
+            setTimeout(function () { if (!raus) { raus = true; try { pc.close(); } catch (e3) {} ja(""); } }, 2500);
+        } catch (e) { ja(""); }
+    }
     try {
         var req = (window.webOS && window.webOS.service && window.webOS.service.request) || null;
-        if (!req) { ja(""); return; }
-        req("luna://com.webos.service.connectionmanager", {
-            method: "getStatus", parameters: {}, timeout: 4000,
-            onSuccess: function (r) {
-                var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
-                ja(w.ipAddress || f.ipAddress || "");
-            },
-            onFailure: function () { ja(""); },
-            onComplete: function () {}
-        });
-    } catch (e) { ja(""); }
+        if (req) {
+            req("luna://com.webos.service.connectionmanager", {
+                method: "getStatus", parameters: {}, timeout: 4000,
+                onSuccess: function (r) {
+                    var w = (r && r.wired) || {}, f = (r && r.wifi) || {};
+                    ja(w.ipAddress || f.ipAddress || "");
+                },
+                onFailure: function () { ueberWebrtc(); },
+                onComplete: function () {}
+            });
+            setTimeout(function () { if (!fertig) ueberWebrtc(); }, 2500);
+            return;
+        }
+        if (window.PalmServiceBridge) {
+            var bridge = new window.PalmServiceBridge();
+            bridge.onservicecallback = function (msg) {
+                var d = {};
+                try { d = JSON.parse(msg); } catch (e) {}
+                var ip = (d.wired && d.wired.ipAddress) || (d.wifi && d.wifi.ipAddress) || "";
+                ja(ip);
+            };
+            bridge.call("luna://com.webos.service.connectionmanager/getStatus", "{}");
+            setTimeout(function () { if (!fertig) ueberWebrtc(); }, 1200);
+            return;
+        }
+        ueberWebrtc();
+    } catch (e) { ueberWebrtc(); }
 }
 
 /* QR als HTML-Tabelle — genau der Weg, den auch die Kopplungsseite nutzt. */
@@ -6232,6 +6358,20 @@ function qrwebPoll() {
 }
 
 function qrwebUebernehmen(d) {
+    if (d.ziel === "jf" && d.user) {
+        var jfSrv = String(d.server || jfBase() || "").replace(/\/+$/, "");
+        if (!jfSrv) { qrwebHinweis("Jellyfin: Server fehlt"); return; }
+        qrwebHinweis("Jellyfin: melde an \u2026");
+        jfAnmelden(jfSrv, String(d.user), String(d.pw || "")).then(function () {
+            qrwebHinweis("Jellyfin: angemeldet als " + (lsGet("jfname", "") || d.user));
+            jfAnzeigen();
+            try { if (typeof renderSettings === "function") renderSettings(); } catch (e) {}
+        }).catch(function (err) {
+            qrwebHinweis("Jellyfin: " + ((err && err.message) || "Anmeldung fehlgeschlagen"));
+            jfAnzeigen();
+        });
+        return;
+    }
     if (d.ziel === "search" && d.search) {
         var el = document.getElementById("live-search");
         if (el) el.value = d.search;
@@ -6763,8 +6903,9 @@ function init() {
     if (__jfLogin) __jfLogin.onclick = function () { jfAnzeigen(); };
     var __jfQr = document.getElementById("btn-jf-qr");
     if (__jfQr) __jfQr.onclick = function () {
-        lsSet("qrweb", "ein"); qrwebPoll(); jfAnzeigen();
-        qrwebAnzeigen();
+        lsSet("qrweb", "ein"); qrwebPoll();
+        jfAnzeigen();
+        if (typeof jfQrAnzeigen === "function") jfQrAnzeigen();
         qrwebHinweis("Jellyfin: Benutzer und Passwort am Handy eingeben");
     };
     var __jfAus = document.getElementById("btn-jf-abmelden");

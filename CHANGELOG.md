@@ -1,6 +1,59 @@
 # Changelog — Smartys Player (webOS)
 
 
+## 1.6.12 (26.12.2026) — Line laedt wieder neben Jellyfin (Fix zu 1.6.10/1.6.11)
+
+- **Ursache:** Die beiden Aenderungen aus 1.6.10/1.6.11 waren nur in der
+  Versionszeile im Paket — die Lade-Bedingung pruefte weiter nur auf „Liste
+  nicht leer“. Sobald Jellyfin-Filme/Serien drinstanden, galt sie als voll und
+  die Line wurde nie geladen. Jetzt zaehlt der Code, ob **Line**-Eintraege fehlen,
+  und zeichnet beim Reiterwechsel auch ohne Neuladen.
+
+
+## 1.6.11 (26.12.2026) — Reiterwechsel zeichnet auch bei geladenen Daten
+
+- `activateTab()` rief `renderMovies()`/`renderSeries()` nur im Lade-Zweig. Waren
+  Filme/Serien schon im Speicher (z. B. nach dem Jellyfin-Laden), blieb das Raster
+  beim Wechsel leer. Jetzt wird auch ohne Neuladen gezeichnet.
+
+
+## 1.6.10 (26.12.2026) — Line-Filme laden auch mit Jellyfin im Speicher
+
+- Der Lade-Schalter für Filme/Serien prüfte nur, ob die Liste überhaupt Einträge hat.
+  Standen schon Jellyfin-Filme drin, galt sie als voll und die Line wurde nie
+  geladen. Jetzt zählt, ob LINE-Einträge fehlen.
+
+
+## 1.6.9 (26.12.2026) — Jellyfin und Line zusammen, nicht statt
+
+- **Filme/Serien beider Quellen bleiben:** `jfVodLaden()` ersetzte die Listen durch
+  Jellyfin-Einträge; danach waren die Line-Filme und -Kategorien weg. Jetzt wird
+  gemischt wie in der Tizen-Fassung (Jellyfin vorn, Line hinten, nach Name/ID
+  entdoppelt) und `loadVod()`/`loadSeries()` lassen Jellyfin-Einträge und
+  -Kategorien stehen.
+
+
+## 1.6.8 (26.12.2026) — Filme und Serien wieder da
+
+- **Jellyfin wird beim Öffnen der Reiter Filme/Serien geladen:** `jfVodLaden()` lief
+  nur nach der Anmeldung und im Demo-Start — nach jedem Neustart der App blieben
+  Filme und Serien leer. Jetzt holt `activateTab()` die Jellyfin-Daten, sobald
+  Filme oder Serien fehlen (gleiche Logik wie in der Tizen-Fassung).
+- **Kamera-Reiter lädt den Kamera-Server nach,** wenn die Liste beim Start leer war.
+
+
+## 1.6.7 (26.12.2026) — Jellyfin-Anmeldung per QR wieder da
+
+- **Anmelden tut wieder sichtbar etwas:** das Jellyfin-Panel wird beim Klick in den
+  sichtbaren Bereich gescrollt (vorher lag es unter dem Bildrand).
+- **QR-Code steht direkt im Jellyfin-Panel** (Server-Adresse, QR, Hinweis) statt
+  weiter unten in den Einstellungen.
+- **LAN-Adresse auch ohne webOSTV.js:** `qrwebIp` fragt zusaetzlich über
+  `PalmServiceBridge`, sonst blieb der QR bei „Keine Netzwerkadresse“ leer.
+- **Handy-Eingabe nimmt Jellyfin-Zugangsdaten an:** `qrwebUebernehmen` wertet
+  `ziel = jf` aus (Server, Benutzer, Passwort) und meldet an.
+
+
 ## 1.6.6 (17.12.2026) — Logo oben rechts
 
 - Das Smartys-Logo steht jetzt oben rechts in der Kopfzeile (vor Profil und
