@@ -80,7 +80,7 @@
 
 var PANEL = "https://panel.smartys.tech";
 var FAV_CAT = "__fav__";   /* Sonderwert fuer den Favoriten-Eintrag */
-var APP_VERSION = "1.6.12";
+var APP_VERSION = "1.6.13";
 
 /* ---------------------------------------------------------------
  *  Demo-Modus (v1.5.18)
@@ -821,6 +821,16 @@ function show(id) {
             }
             fokusSetzen(start || s0[0]);
         }, 140);
+    }
+    /* 1.6.13: Pairing/Unlock bekommen beim Oeffnen sofort Fokus auf den
+       ersten Knopf, damit das Steuerkreuz ab dem ersten Druck reagiert. */
+    if (id === "view-pairing" || id === "view-unlock") {
+        setTimeout(function () {
+            if (state.currentView !== id) return;
+            if (document.activeElement && document.activeElement !== document.body) return;
+            var lp0 = fokusListe(id === "view-pairing" ? "pairing" : "unlock");
+            if (lp0.length) fokusSetzen(lp0[0]);
+        }, 60);
     }
     /* 1.5.97 (P1-3): Die Zeile stand als verwaistes Statement HINTER show()
        und lief genau einmal beim Skriptladen (state.lang war dann noch
@@ -7385,6 +7395,12 @@ function init() {
      * ================================================================= */
     window.fokusGruppe = function (el) {
         if (!el || el === document.body) return null;
+        /* 1.6.13: Pairing- und Unlock-Ansicht hatten keine Gruppe - das
+           Steuerkreuz lief dort in ersterFokus() (Tabs/Kanaele, alle
+           versteckt) und verpuffte. Sascha kam so nicht an "Pruefen -
+           Playlist laden", nur die Magic-Remote-Maus half. */
+        if (el.closest && el.closest("#view-pairing")) return "pairing";
+        if (el.closest && el.closest("#view-unlock")) return "unlock";
         if (el.tagName === "INPUT" || el.tagName === "TEXTAREA") return "search";
         if (el.classList && el.classList.contains("search-row")) return "search";
         if (el.closest(".menu-overlay:not(.hidden)")) return "menu";
@@ -7411,6 +7427,8 @@ function init() {
             epg: "#epg-grid .epg-prog",
             cam: "#pane-cam .btn-ghost:not(.hidden), #pane-cam .cam-tile",
             settings: "#view-settings .btn-ghost:not(.hidden), #view-settings .btn-primary:not(.hidden), #view-settings .settings-btn:not(.hidden)",
+            pairing: "#view-pairing button:not(.hidden)",
+            unlock: "#view-unlock button:not(.hidden), #view-unlock input:not(.hidden)",
             detail: "#view-movie-detail:not(.hidden) .detail-panel button, #view-series-detail:not(.hidden) .detail-layout button, #view-series-detail:not(.hidden) .episode",
             menu: ".menu-overlay:not(.hidden) .menu-btn, .menu-overlay:not(.hidden) .menu-item, .menu-overlay:not(.hidden) input"
         }[gruppe];
@@ -7428,6 +7446,12 @@ function init() {
     }
 
     window.ersterFokus = function () {
+        /* 1.6.13: in Pairing/Unlock gibt es die Home-Gruppen nicht -> dort
+           den ersten eigenen Knopf fokussieren ("Pruefen - Playlist laden"). */
+        if (state.currentView === "view-pairing" || state.currentView === "view-unlock") {
+            var lv = fokusListe(state.currentView === "view-pairing" ? "pairing" : "unlock");
+            if (lv.length) return fokusSetzen(lv[0]);
+        }
         var kandidaten = ["tabs", "cats", "chans", "vcats", "grid", "epg"];
         for (var i = 0; i < kandidaten.length; i++) {
             var l = fokusListe(kandidaten[i]);
@@ -7673,6 +7697,15 @@ function init() {
                 var tbs = fokusListe("topbar");
                 if (tbs.length) fokusSetzen(tbs[0]);
             }
+            return true;
+        }
+        /* 1.6.13: Pairing/Unlock - links/rechts laeuft wie hoch/runter
+           durch die eigenen Knoepfe. */
+        if (gruppe === "pairing" || gruppe === "unlock") {
+            var lvp = fokusListe(gruppe);
+            var ivp = lvp.indexOf(document.activeElement);
+            var zvp = ivp < 0 ? 0 : ivp + delta;
+            if (zvp >= 0 && zvp < lvp.length) fokusSetzen(lvp[zvp]);
             return true;
         }
         var reihenfolge = gruppe === "menu" ? ["menu"]

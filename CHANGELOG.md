@@ -1,5 +1,15 @@
 # Changelog — Smartys Player (webOS)
 
+## 1.6.13 (29.12.2026) — Pairing mit dem Steuerkreuz erreichbar
+
+- **Ursache:** Die Ansichten `view-pairing` und `view-unlock` hatten keine eigene
+  Fokus-Gruppe. Hoch/Runter lief in `ersterFokus()` und suchte die Home-Gruppen
+  (Tabs, Kategorien, Sender) — die sind dort ausgeblendet, also passierte nichts.
+  „Prüfen — Playlist laden“ war nur mit der Magic-Remote-Maus zu erreichen.
+- **Fix:** neue Fokus-Gruppen `pairing` (beide Knöpfe) und `unlock` (Passwortfeld,
+  Entschlüsseln, Zurück); beim Öffnen der Ansicht springt der Fokus automatisch
+  auf den ersten Knopf, Hoch/Runter und Links/Rechts laufen durch die Knöpfe.
+
 
 ## 1.6.12 (26.12.2026) — Line laedt wieder neben Jellyfin (Fix zu 1.6.10/1.6.11)
 
